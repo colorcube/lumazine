@@ -147,27 +147,18 @@ pub(crate) static DE: &[(&str, &str)] = &[
     ("+4 Pages", "+4 Seiten"),
     ("-4 Pages", "-4 Seiten"),
     ("Collapse bottom dock (F8)", "Unteres Dock einklappen (F8)"),
-    ("➕ Add", "➕ Hinzufügen"),
     (
         "Choose images to add to the image pool (or drag and drop them here)",
         "Bilder zum Bilderpool hinzufügen (oder per Drag & Drop hineinziehen)",
     ),
-    ("🪄 Distribute onto sheets", "🪄 Auf Bögen verteilen"),
     (
         "Automatically distributes unplaced pool images onto free slots",
         "Verteilt nicht platzierte Bilder automatisch auf freie Slots",
     ),
-    ("Show unplaced only", "Nur nicht platzierte zeigen"),
     (
-        "Drag images here or click '➕ Add'.",
-        "Bilder hierher ziehen oder '➕ Hinzufügen' klicken.",
+        "Drag onto a page or image slot (double-click to place, right-click for actions)",
+        "Auf eine Seite oder einen Bildrahmen ziehen (Doppelklick zum Platzieren, Rechtsklick für Aktionen)",
     ),
-    (
-        "Drag onto a page or image slot (double-click to place)",
-        "Auf eine Seite oder einen Bildrahmen ziehen (Doppelklick zum Platzieren)",
-    ),
-    ("○ Not placed", "○ Nicht platziert"),
-    ("Placed", "Platziert"),
     (
         "📥 Put on active spread / slot",
         "📥 Auf aktive Seite / Slot legen",
@@ -176,7 +167,6 @@ pub(crate) static DE: &[(&str, &str)] = &[
     ("↺ Rotate 90° left", "↺ 90° nach links drehen"),
     ("↔ Flip horizontally", "↔ Horizontal spiegeln"),
     ("↕ Flip vertically", "↕ Vertikal spiegeln"),
-    ("🗑 Remove from image pool", "🗑 Aus Bilderpool entfernen"),
     ("Cover", "Umschlag"),
     ("+ 4\nPages", "+ 4\nSeiten"),
     (

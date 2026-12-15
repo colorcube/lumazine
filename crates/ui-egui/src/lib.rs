@@ -31,11 +31,12 @@ use lumaprint_geom::{
 };
 use lumaprint_i18n::{Language, set_language};
 use lumaprint_ui_kit::{
-    CanvasActionIcon, ResizeHandle, SELECTION_COLOR, SELECTION_HANDLE_FILL, add_length_drag,
-    add_length_slider, build_thumbnail_color_image, canvas_action_icon, card_frame, dock_section,
-    draw_dashed_line, draw_dashed_rect, draw_frame_guide, draw_resize_handles,
-    draw_selection_frame, draw_sheet_rulers, fmt_mm, hit_test_resize_handles, locale_slider,
-    rulers_toggle, slot_guides_toggle, sync_wayland_display_space, undo_redo_button,
+    CanvasActionIcon, PoolAction, PoolConfig, PoolEntry, ResizeHandle, SELECTION_COLOR,
+    SELECTION_HANDLE_FILL, add_length_drag, add_length_slider, build_thumbnail_color_image,
+    canvas_action_icon, card_frame, dock_section, draw_dashed_line, draw_dashed_rect,
+    draw_frame_guide, draw_resize_handles, draw_selection_frame, draw_sheet_rulers, fmt_mm,
+    hit_test_resize_handles, image_pool, locale_slider, rulers_toggle, slot_guides_toggle,
+    sync_wayland_display_space, undo_redo_button,
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
@@ -124,7 +125,6 @@ enum GridDragOp {
 
 /// Distinct visual color for text slot frames (clearly separated from blue image slot frames).
 const TEXT_FRAME_COLOR: Color32 = Color32::from_rgb(195, 130, 255);
-const PLACED_GREEN: Color32 = Color32::from_rgb(70, 190, 120);
 
 /// Visual rendering style for the 12×12 layout grid overlay on the spread canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -1870,336 +1870,83 @@ impl LumaZineApp {
     // -------------------------------------------------------------------------
 
     fn draw_filmstrip_contents(&mut self, ui: &mut Ui, is_horizontal: bool) {
-        let t = self.tokens;
-
-        if is_horizontal {
-            ui.horizontal(|ui| {
-                if ui
-                    .small_button(tr!("➕ Add"))
-                    .on_hover_text(tr!(
-                        "Choose images to add to the image pool (or drag and drop them here)"
-                    ))
-                    .clicked()
-                {
-                    self.action_import_photos_dialog();
-                }
-                if ui
-                    .small_button(tr!("🪄 Distribute onto sheets"))
-                    .on_hover_text(tr!(
-                        "Automatically distributes unplaced pool images onto free slots"
-                    ))
-                    .clicked()
-                {
-                    self.run_cmd(ZineCommand::AutoDistributePoolImages {
-                        only_unassigned: true,
-                    });
-                }
-                ui.checkbox(&mut self.pool_unused_only, tr!("Show unplaced only"));
-            });
-            ui.add_space(2.0);
-        } else {
-            ui.horizontal(|ui| {
-                if ui
-                    .button(tr!("➕ Add"))
-                    .on_hover_text(tr!(
-                        "Choose images to add to the image pool (or drag and drop them here)"
-                    ))
-                    .clicked()
-                {
-                    self.action_import_photos_dialog();
-                }
-                if ui
-                    .button(tr!("🪄 Distribute onto sheets"))
-                    .on_hover_text(tr!(
-                        "Automatically distributes unplaced pool images onto free slots"
-                    ))
-                    .clicked()
-                {
-                    self.run_cmd(ZineCommand::AutoDistributePoolImages {
-                        only_unassigned: true,
-                    });
-                }
-            });
-            ui.add_space(2.0);
-            ui.checkbox(&mut self.pool_unused_only, tr!("Show unplaced only"));
-            ui.add_space(4.0);
-            ui.separator();
-            ui.add_space(4.0);
-        }
-
         let usage = self.session.project.photo_usage_counts();
-        let assets: Vec<_> = self
+        let entries: Vec<PoolEntry> = self
             .session
             .project
             .photo_pool
             .assets
             .values()
-            .cloned()
+            .map(|asset| PoolEntry {
+                id: asset.id.0,
+                name: asset.display_name.clone(),
+                detail: format!("{}×{}", asset.width_px, asset.height_px),
+                pixel_size: (asset.width_px, asset.height_px),
+                texture: self.thumb_textures.get(&asset.id).map(|t| t.id()),
+                usage_count: usage.get(&asset.id).copied().unwrap_or(0),
+                usage_pages: self.format_asset_pages(asset.id),
+                selected: self.selected_pool_asset == Some(asset.id),
+            })
             .collect();
-
-        if assets.is_empty() {
-            ui.label(
-                RichText::new(tr!("Drag images here or click '➕ Add'."))
-                    .small()
-                    .color(t.text_dim),
-            );
-            self.last_pool_rect = ui.max_rect();
-            return;
-        }
-
-        let mut double_clicked_asset: Option<AssetId> = None;
-
-        let scroll_rect = if is_horizontal {
-            egui::ScrollArea::horizontal()
-                .drag_to_scroll(false)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        let card_w = 188.0_f32;
-                        let card_h = (ui.available_height() - 6.0).clamp(64.0, 96.0);
-                        let thumb_w = ((card_h - 8.0) * 1.15).clamp(56.0, 86.0);
-                        let thumb_h = (card_h - 8.0).max(46.0);
-
-                        for asset in &assets {
-                            let count = usage.get(&asset.id).copied().unwrap_or(0);
-                            if self.pool_unused_only && count > 0 {
-                                continue;
-                            }
-                            let (rect, resp) = ui.allocate_exact_size(
-                                Vec2::new(card_w, card_h),
-                                Sense::click_and_drag(),
-                            );
-                            let pages_str = self.format_asset_pages(asset.id);
-                            self.paint_and_interact_pool_item(
-                                ui,
-                                asset,
-                                count,
-                                &pages_str,
-                                rect,
-                                Vec2::new(thumb_w, thumb_h),
-                                resp,
-                                &mut double_clicked_asset,
-                            );
-                        }
-                    });
-                })
-                .inner_rect
-        } else {
-            egui::ScrollArea::vertical()
-                .drag_to_scroll(false)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let row_w = (ui.available_width() - 4.0).max(160.0);
-                    let thumb_w = (row_w - 150.0).clamp(64.0, 120.0);
-                    let thumb_h = (thumb_w * 0.72).round();
-                    let row_h = (thumb_h + 6.0).max(52.0);
-
-                    for (idx, asset) in assets.iter().enumerate() {
-                        let count = usage.get(&asset.id).copied().unwrap_or(0);
-                        if self.pool_unused_only && count > 0 {
-                            continue;
-                        }
-                        let (rect, resp) = ui
-                            .allocate_exact_size(Vec2::new(row_w, row_h), Sense::click_and_drag());
-                        let pages_str = self.format_asset_pages(asset.id);
-                        self.paint_and_interact_pool_item(
-                            ui,
-                            asset,
-                            count,
-                            &pages_str,
-                            rect,
-                            Vec2::new(thumb_w, thumb_h),
-                            resp,
-                            &mut double_clicked_asset,
-                        );
-                        if idx + 1 < assets.len() {
-                            ui.add_space(4.0);
-                            ui.separator();
-                            ui.add_space(4.0);
-                        }
-                    }
-                })
-                .inner_rect
+        let cfg = PoolConfig {
+            horizontal: is_horizontal,
+            add_hover: tr!("Choose images to add to the image pool (or drag and drop them here)")
+                .to_owned(),
+            distribute_hover: tr!("Automatically distributes unplaced pool images onto free slots")
+                .to_owned(),
+            item_hover: tr!(
+                "Drag onto a page or image slot (double-click to place, right-click for actions)"
+            )
+            .to_owned(),
+            put_on_active: tr!("📥 Put on active spread / slot").to_owned(),
+            put_on_new_page: None,
+            crop: false,
+            drop_back_highlight: matches!(self.active_drag, Some(DragPayload::SlotImage { .. }))
+                && self
+                    .last_drag_pos
+                    .is_some_and(|p| self.last_pool_rect.contains(p)),
         };
-
-        self.last_pool_rect = scroll_rect;
-
-        // Visual orange drop-back border when dragging a placed slot image back over the pool
-        if let Some(DragPayload::SlotImage { .. }) = self.active_drag {
-            if self
-                .last_drag_pos
-                .is_some_and(|p| self.last_pool_rect.contains(p))
-            {
-                ui.painter().rect_stroke(
-                    scroll_rect.shrink(2.0),
-                    CornerRadius::same(4),
-                    Stroke::new(2.0_f32, Color32::from_rgb(255, 165, 60)),
-                    StrokeKind::Middle,
-                );
-            }
-        }
-
-        if let Some(asset_id) = double_clicked_asset {
-            self.place_pool_asset_on_spread(self.active_spread, asset_id);
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn paint_and_interact_pool_item(
-        &mut self,
-        ui: &mut Ui,
-        asset: &lumazine_doc::PhotoAsset,
-        usage_count: usize,
-        usage_pages: &str,
-        full_row_rect: Rect,
-        thumb_size: Vec2,
-        row_resp: egui::Response,
-        double_clicked_asset: &mut Option<AssetId>,
-    ) {
         let t = self.tokens;
-        let is_sel = self.selected_pool_asset == Some(asset.id);
+        let out = image_pool(ui, &t, &entries, &mut self.pool_unused_only, &cfg);
+        self.last_pool_rect = out.list_rect;
 
-        let row_resp = row_resp
-            .on_hover_cursor(egui::CursorIcon::Grab)
-            .on_hover_text(tr!(
-                "Drag onto a page or image slot (double-click to place)"
-            ));
-
-        let bg_fill = if is_sel {
-            t.accent.gamma_multiply(0.20)
-        } else if row_resp.hovered() {
-            t.hover.gamma_multiply(0.65)
-        } else {
-            Color32::TRANSPARENT
-        };
-
-        let painter = ui.painter();
-        if bg_fill != Color32::TRANSPARENT {
-            painter.rect_filled(full_row_rect, CornerRadius::same(4), bg_fill);
-        }
-
-        let thumb_rect = Rect::from_min_size(
-            Pos2::new(full_row_rect.min.x + 3.0, full_row_rect.min.y + 3.0),
-            thumb_size,
-        );
-        painter.rect_filled(thumb_rect, CornerRadius::same(2), t.canvas);
-
-        if let Some(tex) = self.thumb_textures.get(&asset.id) {
-            let inner = thumb_rect.shrink(2.0);
-            let draw_size = fit_aspect(
-                asset.width_px as f32,
-                asset.height_px as f32,
-                inner.width(),
-                inner.height(),
-            );
-            let draw_rect = Rect::from_center_size(inner.center(), draw_size);
-            painter.image(
-                tex.id(),
-                draw_rect,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
-
-        let border_stroke = if is_sel {
-            Stroke::new(1.5_f32, t.accent)
-        } else if usage_count > 0 {
-            Stroke::new(1.2_f32, PLACED_GREEN)
-        } else {
-            Stroke::new(1.0_f32, t.field_border)
-        };
-        painter.rect_stroke(
-            thumb_rect,
-            CornerRadius::same(2),
-            border_stroke,
-            StrokeKind::Middle,
-        );
-
-        let text_x = thumb_rect.max.x + 8.0;
-        let text_top = thumb_rect.min.y + 2.0;
-        painter.text(
-            Pos2::new(text_x, text_top),
-            Align2::LEFT_TOP,
-            truncate_label(&asset.display_name, 18),
-            FontId::proportional(12.0),
-            if is_sel { t.accent } else { t.text },
-        );
-        painter.text(
-            Pos2::new(text_x, text_top + 16.0),
-            Align2::LEFT_TOP,
-            format!("{}×{}", asset.width_px, asset.height_px),
-            FontId::proportional(10.5),
-            t.text_dim,
-        );
-
-        let (badge_txt, badge_col) = if usage_count == 0 {
-            (tr!("○ Not placed").to_string(), t.text_faint)
-        } else if usage_count == 1 {
-            (
-                format!("● {} ({usage_pages})", tr!("Placed")),
-                Color32::from_rgb(80, 210, 130),
-            )
-        } else {
-            (
-                format!("● {usage_count}× ({usage_pages})"),
-                Color32::from_rgb(90, 195, 255),
-            )
-        };
-        painter.text(
-            Pos2::new(text_x, text_top + 31.0),
-            Align2::LEFT_TOP,
-            badge_txt,
-            FontId::proportional(10.5),
-            badge_col,
-        );
-
-        if row_resp.clicked() {
-            self.selected_pool_asset = Some(asset.id);
-        }
-        if row_resp.double_clicked() {
-            *double_clicked_asset = Some(asset.id);
-        }
-        if row_resp.drag_started() || (row_resp.dragged() && self.active_drag.is_none()) {
-            self.active_drag = Some(DragPayload::PoolImage(asset.id));
-            self.selected_pool_asset = Some(asset.id);
-        }
-
-        let asset_id = asset.id;
-        row_resp.context_menu(|ui| {
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            let spread_idx = self.active_spread;
-            if ui.button(tr!("📥 Put on active spread / slot")).clicked() {
-                self.place_pool_asset_on_spread(spread_idx, asset_id);
-                ui.close_menu();
-            }
-            ui.separator();
-            if ui.button(tr!("↻ Rotate 90° right")).clicked() {
-                self.transform_asset_instances(asset_id, 1, false, false);
-                ui.close_menu();
-            }
-            if ui.button(tr!("↺ Rotate 90° left")).clicked() {
-                self.transform_asset_instances(asset_id, 3, false, false);
-                ui.close_menu();
-            }
-            if ui.button(tr!("↔ Flip horizontally")).clicked() {
-                self.transform_asset_instances(asset_id, 0, true, false);
-                ui.close_menu();
-            }
-            if ui.button(tr!("↕ Flip vertically")).clicked() {
-                self.transform_asset_instances(asset_id, 0, false, true);
-                ui.close_menu();
-            }
-            ui.separator();
-            if ui.button(tr!("🗑 Remove from image pool")).clicked() {
-                self.run_cmd(ZineCommand::RemovePhotoFromPool(asset_id));
-                self.thumb_textures.remove(&asset_id);
-                if self.selected_pool_asset == Some(asset_id) {
-                    self.selected_pool_asset = None;
+        for action in out.actions {
+            match action {
+                PoolAction::Add => self.action_import_photos_dialog(),
+                PoolAction::AutoDistribute => self.run_cmd(ZineCommand::AutoDistributePoolImages {
+                    only_unassigned: true,
+                }),
+                PoolAction::Select(id) => self.selected_pool_asset = Some(AssetId(id)),
+                PoolAction::Place(id) | PoolAction::PutOnActiveSlot(id) => {
+                    self.place_pool_asset_on_spread(self.active_spread, AssetId(id));
                 }
-                ui.close_menu();
+                PoolAction::Dragging(id) => {
+                    if self.active_drag.is_none() {
+                        self.active_drag = Some(DragPayload::PoolImage(AssetId(id)));
+                        self.selected_pool_asset = Some(AssetId(id));
+                    }
+                }
+                // Not offered in LumaZine (see `PoolConfig`).
+                PoolAction::PutOnNewPage(_) | PoolAction::Crop(_) => {}
+                PoolAction::Rotate(id, quarter_turns) => {
+                    self.transform_asset_instances(AssetId(id), quarter_turns, false, false);
+                }
+                PoolAction::FlipHorizontal(id) => {
+                    self.transform_asset_instances(AssetId(id), 0, true, false);
+                }
+                PoolAction::FlipVertical(id) => {
+                    self.transform_asset_instances(AssetId(id), 0, false, true);
+                }
+                PoolAction::Remove(id) => {
+                    let asset_id = AssetId(id);
+                    self.run_cmd(ZineCommand::RemovePhotoFromPool(asset_id));
+                    self.thumb_textures.remove(&asset_id);
+                    if self.selected_pool_asset == Some(asset_id) {
+                        self.selected_pool_asset = None;
+                    }
+                }
             }
-        });
+        }
     }
 
     fn transform_asset_instances(
@@ -4715,24 +4462,6 @@ fn draw_spread_grid_overlay(
                 }
             }
         }
-    }
-}
-
-fn fit_aspect(w: f32, h: f32, max_w: f32, max_h: f32) -> Vec2 {
-    if w <= 0.0 || h <= 0.0 {
-        return Vec2::new(max_w, max_h);
-    }
-    let s = (max_w / w).min(max_h / h);
-    Vec2::new((w * s).max(1.0), (h * s).max(1.0))
-}
-
-fn truncate_label(s: &str, max_chars: usize) -> String {
-    if s.chars().count() <= max_chars {
-        s.to_string()
-    } else {
-        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
-        out.push('…');
-        out
     }
 }
 
