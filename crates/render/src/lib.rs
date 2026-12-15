@@ -24,12 +24,8 @@
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use lumaprint_cms::{IccProfile, WorkingColorSpace};
 use lumaprint_color::{ColorError, ImageBuffer16, Rgb8, Rgb16};
-use lumaprint_geom::{
-    MM_PER_INCH, PT_PER_INCH, RectMm, SizeMm, mm_to_dots, place_image_in_frame,
-};
-use lumazine_doc::{
-    AssetId, ImageFit, ImageSlot, PaperProfile, TextAlign, TextSlot, ZineProject,
-};
+use lumaprint_geom::{MM_PER_INCH, PT_PER_INCH, RectMm, SizeMm, mm_to_dots, place_image_in_frame};
+use lumazine_doc::{AssetId, ImageFit, ImageSlot, PaperProfile, TextAlign, TextSlot, ZineProject};
 use lumazine_grid::solve_spread_layout;
 use lumazine_impose::{MarkLineMm, SolvedSheetSide};
 use rayon::prelude::*;
@@ -234,7 +230,11 @@ pub fn render_duplex_calibration_sheet_16bit(
     let h_px = mm_to_dots(sheet_size_mm.height_mm, target_dpi).max(1) as u32;
     let mut canvas = ImageBuffer16::new_solid(w_px, h_px, Rgb16::WHITE)?;
 
-    let (dx, dy) = if is_back { duplex_offset_mm } else { (0.0, 0.0) };
+    let (dx, dy) = if is_back {
+        duplex_offset_mm
+    } else {
+        (0.0, 0.0)
+    };
     let color = if is_back {
         Rgb8::new(180, 30, 30).to_rgb16() // dark red on back side for instant visual contrast
     } else {
@@ -497,13 +497,21 @@ fn blit_image_slot(
             if sy_raw < -0.5 || sy_raw > eff_src_h - 0.5 {
                 return;
             }
-            let sy_rot = if flip_v { (eff_src_h - 1.0) - sy_raw } else { sy_raw };
+            let sy_rot = if flip_v {
+                (eff_src_h - 1.0) - sy_raw
+            } else {
+                sy_raw
+            };
             for x in rx0..rx1 {
                 let sx_raw = src_origin_x + (f64::from(x - dst_x0) + 0.5) / scale_x - 0.5;
                 if sx_raw < -0.5 || sx_raw > eff_src_w - 0.5 {
                     continue;
                 }
-                let sx_rot = if flip_h { (eff_src_w - 1.0) - sx_raw } else { sx_raw };
+                let sx_rot = if flip_h {
+                    (eff_src_w - 1.0) - sx_raw
+                } else {
+                    sx_raw
+                };
                 let (sx, sy) = unrotate_coords(sx_rot, sy_rot, src.width, src.height, rot);
                 let px = if use_lanczos {
                     sample_lanczos3(src, sx, sy)
@@ -686,7 +694,9 @@ fn load_font_bytes(family_name: &str) -> Option<Vec<u8>> {
         families: &query_families,
         ..fontdb::Query::default()
     };
-    let face_id = db.query(&query).or_else(|| db.faces().next().map(|f| f.id))?;
+    let face_id = db
+        .query(&query)
+        .or_else(|| db.faces().next().map(|f| f.id))?;
     db.with_face_data(face_id, |data, _| data.to_vec())
 }
 
@@ -720,7 +730,8 @@ fn draw_text_slot(
     let clip_y1 = mm_to_dots(clip_mm.y_mm + clip_mm.height_mm, dpi).clamp(0, canvas.height as i32);
 
     let ink = srgb_to_canvas(slot.color, canvas_space);
-    let line_height = (scaled_font.ascent() - scaled_font.descent() + scaled_font.line_gap()).max(scale_px);
+    let line_height =
+        (scaled_font.ascent() - scaled_font.descent() + scaled_font.line_gap()).max(scale_px);
     let mut baseline_y = (y0 as f32) + scaled_font.ascent();
 
     for line in slot.text.lines() {
@@ -888,7 +899,14 @@ mod tests {
         let proof = lumaprint_cms::SoftproofConfig::default();
 
         let mut print = canvas.clone();
-        apply_color_pipeline(&mut print, WorkingColorSpace::Srgb, &paper, None, proof, None);
+        apply_color_pipeline(
+            &mut print,
+            WorkingColorSpace::Srgb,
+            &paper,
+            None,
+            proof,
+            None,
+        );
         assert_eq!(print.get_pixel(0, 0), Some(Rgb16::new(0, 65535, 0)));
 
         apply_color_pipeline(
@@ -909,7 +927,10 @@ mod tests {
         use WorkingColorSpace::{AdobeRgb1998, DisplayP3, ProPhotoRgb, Srgb};
         assert_eq!(composite_space([]), Srgb);
         assert_eq!(composite_space([Srgb, Srgb]), Srgb);
-        assert_eq!(composite_space([Srgb, AdobeRgb1998, AdobeRgb1998]), AdobeRgb1998);
+        assert_eq!(
+            composite_space([Srgb, AdobeRgb1998, AdobeRgb1998]),
+            AdobeRgb1998
+        );
         assert_eq!(composite_space([DisplayP3, Srgb]), DisplayP3);
         assert_eq!(composite_space([AdobeRgb1998, DisplayP3]), ProPhotoRgb);
         assert_eq!(composite_space([Srgb, ProPhotoRgb]), ProPhotoRgb);
@@ -918,8 +939,13 @@ mod tests {
     #[test]
     fn adobe_rgb_photo_is_not_clipped_to_srgb_before_output() {
         let mut proj = ZineProject::new("Gamut Test", ZineGeometry::default(), 8).expect("valid");
-        apply_page_template(&mut proj, 0, PageSide::Right, BuiltinTemplate::CoverClassicTitle)
-            .expect("cover");
+        apply_page_template(
+            &mut proj,
+            0,
+            PageSide::Right,
+            BuiltinTemplate::CoverClassicTitle,
+        )
+        .expect("cover");
         let asset_id = proj.photo_pool.add_asset(
             std::path::PathBuf::from("green.tif"),
             64,
@@ -933,7 +959,10 @@ mod tests {
         let mut images = LoadedImageMap::new();
         images.insert(
             asset_id,
-            (ImageBuffer16::new_solid(64, 64, green).expect("solid"), WorkingColorSpace::AdobeRgb1998),
+            (
+                ImageBuffer16::new_solid(64, 64, green).expect("solid"),
+                WorkingColorSpace::AdobeRgb1998,
+            ),
         );
 
         let dpi = 50;
@@ -950,15 +979,21 @@ mod tests {
 
         // Without a paper profile the driver gets sRGB, i.e. the color clipped only at the end.
         let print = render_spread_16bit(&proj, 0, &images, None, dpi, false).expect("print");
-        let expected = WorkingColorSpace::AdobeRgb1998.convert_pixel_to(green, WorkingColorSpace::Srgb);
+        let expected =
+            WorkingColorSpace::AdobeRgb1998.convert_pixel_to(green, WorkingColorSpace::Srgb);
         assert_eq!(print.get_pixel(cx, cy), Some(expected));
     }
 
     #[test]
     fn fill_pan_shows_the_matching_edge_of_a_wide_photo() {
         let mut proj = ZineProject::new("Pan Test", ZineGeometry::default(), 8).expect("valid");
-        apply_page_template(&mut proj, 0, PageSide::Right, BuiltinTemplate::CoverClassicTitle)
-            .expect("cover");
+        apply_page_template(
+            &mut proj,
+            0,
+            PageSide::Right,
+            BuiltinTemplate::CoverClassicTitle,
+        )
+        .expect("cover");
         let asset_id = proj.photo_pool.add_asset(
             std::path::PathBuf::from("wide.png"),
             400,
@@ -984,11 +1019,17 @@ mod tests {
         let dpi = 50;
         let solved = solve_spread_layout(&proj, 0).expect("layout");
         let rect = solved.image_rects[0].rect_mm;
-        assert!(rect.width_mm / rect.height_mm <= 2.0, "frame must be narrower than 2:1");
+        assert!(
+            rect.width_mm / rect.height_mm <= 2.0,
+            "frame must be narrower than 2:1"
+        );
         let cx = mm_to_dots(rect.x_mm + rect.width_mm * 0.5, dpi) as u32;
         let cy = mm_to_dots(rect.y_mm + rect.height_mm * 0.5, dpi) as u32;
 
-        for (pan_x, expected) in [(-1.0, Rgb16::new(65535, 0, 0)), (1.0, Rgb16::new(0, 0, 65535))] {
+        for (pan_x, expected) in [
+            (-1.0, Rgb16::new(65535, 0, 0)),
+            (1.0, Rgb16::new(0, 0, 65535)),
+        ] {
             proj.spreads[0].image_slots[0].pan_x = pan_x;
             let buf = render_spread_16bit(&proj, 0, &images, None, dpi, false).expect("render");
             assert_eq!(buf.get_pixel(cx, cy), Some(expected), "pan_x = {pan_x}");
@@ -998,8 +1039,13 @@ mod tests {
     #[test]
     fn renders_imposed_sheet_with_image_and_marks_at_exact_dimensions() {
         let mut proj = ZineProject::new("Render Test", ZineGeometry::default(), 8).expect("valid");
-        apply_page_template(&mut proj, 0, PageSide::Right, BuiltinTemplate::CoverClassicTitle)
-            .expect("cover");
+        apply_page_template(
+            &mut proj,
+            0,
+            PageSide::Right,
+            BuiltinTemplate::CoverClassicTitle,
+        )
+        .expect("cover");
 
         let asset_id = proj.photo_pool.add_asset(
             std::path::PathBuf::from("red.png"),
@@ -1011,8 +1057,8 @@ mod tests {
         proj.spreads[0].image_slots[0].asset_id = Some(asset_id);
 
         let mut images = LoadedImageMap::new();
-        let red_buf = ImageBuffer16::new_solid(64, 64, Rgb16::new(50000, 10000, 10000))
-            .expect("solid red");
+        let red_buf =
+            ImageBuffer16::new_solid(64, 64, Rgb16::new(50000, 10000, 10000)).expect("solid red");
         images.insert(asset_id, (red_buf, WorkingColorSpace::Srgb));
 
         let sheets = impose_saddle_stitch(8).expect("impose");
@@ -1029,13 +1075,19 @@ mod tests {
         let sample_x = mm_to_dots(210.0, dpi) as u32;
         let sample_y = mm_to_dots(80.0, dpi) as u32;
         let px = buf.get_pixel(sample_x, sample_y).expect("pixel");
-        assert!(px.r > 45000 && px.g < 15000, "expected red cover pixel, got {px:?}");
+        assert!(
+            px.r > 45000 && px.g < 15000,
+            "expected red cover pixel, got {px:?}"
+        );
 
         // Verify fold mark was drawn at exact center spine x = 148.5 mm above trim
         let spine_x = mm_to_dots(148.5, dpi) as u32;
         let mark_y = mm_to_dots(30.0, dpi) as u32; // between y=28 and y=33 mm
         let mark_px = buf.get_pixel(spine_x, mark_y).expect("mark pixel");
-        assert!(mark_px.r < 20000, "expected dark fold mark pixel, got {mark_px:?}");
+        assert!(
+            mark_px.r < 20000,
+            "expected dark fold mark pixel, got {mark_px:?}"
+        );
     }
 
     #[test]
@@ -1044,7 +1096,8 @@ mod tests {
             width_mm: 297.0,
             height_mm: 210.0,
         };
-        let front = render_duplex_calibration_sheet_16bit(sz, false, (0.0, 0.0), 72).expect("front");
+        let front =
+            render_duplex_calibration_sheet_16bit(sz, false, (0.0, 0.0), 72).expect("front");
         let back = render_duplex_calibration_sheet_16bit(sz, true, (2.0, -1.0), 72).expect("back");
         assert_eq!(front.width, back.width);
         assert_eq!(front.height, back.height);

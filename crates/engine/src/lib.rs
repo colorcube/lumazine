@@ -62,7 +62,10 @@ pub enum EngineError {
     #[error("CUPS error: {0}")]
     Cups(#[from] CupsError),
     #[error("slot {slot_id:?} not found on spread {spread_index}")]
-    SlotNotFound { spread_index: usize, slot_id: SlotId },
+    SlotNotFound {
+        spread_index: usize,
+        slot_id: SlotId,
+    },
     #[error("print pass {0:?} is not present in this zine")]
     PrintPassNotAvailable(PrintPassKind),
     #[error("no CUPS printer queue configured for this paper profile")]
@@ -341,7 +344,10 @@ impl ZineSession {
         let mut written = Vec::with_capacity(sheets.len() * 2);
 
         for sheet in &sheets {
-            let paper = self.project.print_setup.paper_for_sheet(sheet.is_cover_sheet);
+            let paper = self
+                .project
+                .print_setup
+                .paper_for_sheet(sheet.is_cover_sheet);
             let icc = load_optional_icc(paper)?;
             for side_pages in [sheet.front, sheet.back] {
                 let solved = solve_sheet_side(&self.project, side_pages)?;
@@ -427,7 +433,10 @@ impl ZineSession {
             .find(|p| p.kind == pass_kind)
             .ok_or(EngineError::PrintPassNotAvailable(pass_kind))?;
 
-        let paper = self.project.print_setup.paper_for_sheet(pass.is_cover_paper);
+        let paper = self
+            .project
+            .print_setup
+            .paper_for_sheet(pass.is_cover_paper);
         if paper.queue_name.trim().is_empty() && !dry_run {
             return Err(EngineError::NoPrinterConfigured);
         }
@@ -498,8 +507,20 @@ impl ZineSession {
         )?;
         let front_path = dir.join("duplex_calibration_front.png");
         let back_path = dir.join("duplex_calibration_back.png");
-        save_png8_with_dpi(front.width, front.height, &front.to_rgb8_vec(), dpi, &front_path)?;
-        save_png8_with_dpi(back.width, back.height, &back.to_rgb8_vec(), dpi, &back_path)?;
+        save_png8_with_dpi(
+            front.width,
+            front.height,
+            &front.to_rgb8_vec(),
+            dpi,
+            &front_path,
+        )?;
+        save_png8_with_dpi(
+            back.width,
+            back.height,
+            &back.to_rgb8_vec(),
+            dpi,
+            &back_path,
+        )?;
         Ok((front_path, back_path))
     }
 }
@@ -573,13 +594,14 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
             asset_id,
         } => {
             let default_fit = project.default_image_fit;
-            let spread = project
-                .spreads
-                .get_mut(spread_index)
-                .ok_or(EngineError::SlotNotFound {
-                    spread_index,
-                    slot_id,
-                })?;
+            let spread =
+                project
+                    .spreads
+                    .get_mut(spread_index)
+                    .ok_or(EngineError::SlotNotFound {
+                        spread_index,
+                        slot_id,
+                    })?;
             let slot = spread
                 .find_image_slot_mut(slot_id)
                 .ok_or(EngineError::SlotNotFound {
@@ -645,13 +667,14 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
             flip_horizontal,
             flip_vertical,
         } => {
-            let spread = project
-                .spreads
-                .get_mut(spread_index)
-                .ok_or(EngineError::SlotNotFound {
-                    spread_index,
-                    slot_id,
-                })?;
+            let spread =
+                project
+                    .spreads
+                    .get_mut(spread_index)
+                    .ok_or(EngineError::SlotNotFound {
+                        spread_index,
+                        slot_id,
+                    })?;
             let slot = spread
                 .find_image_slot_mut(slot_id)
                 .ok_or(EngineError::SlotNotFound {
@@ -672,13 +695,14 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
             text,
             visible,
         } => {
-            let spread = project
-                .spreads
-                .get_mut(spread_index)
-                .ok_or(EngineError::SlotNotFound {
-                    spread_index,
-                    slot_id,
-                })?;
+            let spread =
+                project
+                    .spreads
+                    .get_mut(spread_index)
+                    .ok_or(EngineError::SlotNotFound {
+                        spread_index,
+                        slot_id,
+                    })?;
             let tslot = spread
                 .find_text_slot_mut(slot_id)
                 .ok_or(EngineError::SlotNotFound {
@@ -839,18 +863,36 @@ mod tests {
                 b_slot: slot_b,
             })
             .expect("swap");
-        assert_eq!(session.project.spreads[0].image_slots[0].asset_id, Some(AssetId(20)));
-        assert_eq!(session.project.spreads[1].image_slots[0].asset_id, Some(AssetId(10)));
+        assert_eq!(
+            session.project.spreads[0].image_slots[0].asset_id,
+            Some(AssetId(20))
+        );
+        assert_eq!(
+            session.project.spreads[1].image_slots[0].asset_id,
+            Some(AssetId(10))
+        );
 
         // Undo restores exact prior state
         assert!(session.undo());
-        assert_eq!(session.project.spreads[0].image_slots[0].asset_id, Some(AssetId(10)));
-        assert_eq!(session.project.spreads[1].image_slots[0].asset_id, Some(AssetId(20)));
+        assert_eq!(
+            session.project.spreads[0].image_slots[0].asset_id,
+            Some(AssetId(10))
+        );
+        assert_eq!(
+            session.project.spreads[1].image_slots[0].asset_id,
+            Some(AssetId(20))
+        );
 
         // Redo re-applies swap
         assert!(session.redo());
-        assert_eq!(session.project.spreads[0].image_slots[0].asset_id, Some(AssetId(20)));
-        assert_eq!(session.project.spreads[1].image_slots[0].asset_id, Some(AssetId(10)));
+        assert_eq!(
+            session.project.spreads[0].image_slots[0].asset_id,
+            Some(AssetId(20))
+        );
+        assert_eq!(
+            session.project.spreads[1].image_slots[0].asset_id,
+            Some(AssetId(10))
+        );
     }
 
     #[test]

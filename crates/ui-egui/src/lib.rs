@@ -29,9 +29,17 @@ use lumaprint_geom::{
     DisplayUnit, RectMm, SizeMm, frame_pan_after_drag, frame_zoom_after_wheel,
     place_image_in_frame, pt_to_mm,
 };
+pub use lumaprint_ui_kit::{
+    KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
+};
+use lumaprint_ui_kit::{
+    ResizeHandle, SELECTION_COLOR, SELECTION_HANDLE_FILL, add_length_drag, add_length_slider,
+    build_thumbnail_color_image, draw_resize_handles, draw_selection_frame, fmt_mm,
+    hit_test_resize_handles, locale_slider, sync_wayland_display_space,
+};
 use lumazine_doc::{
-    AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode, PaperProfile,
-    SlotId, TextAlign, TextSlotRole, ZineGeometry, ZineProject,
+    AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode,
+    PaperProfile, SlotId, TextAlign, TextSlotRole, ZineGeometry, ZineProject,
 };
 use lumazine_engine::{ZineCommand, ZineSession};
 use lumazine_grid::{
@@ -44,15 +52,6 @@ use lumazine_impose::{
 use lumazine_render::render_sheet_side_16bit;
 use std::collections::HashMap;
 use std::path::PathBuf;
-pub use lumaprint_ui_kit::{
-    KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
-};
-use lumaprint_ui_kit::{
-    ResizeHandle, SELECTION_COLOR, SELECTION_HANDLE_FILL, draw_resize_handles,
-    draw_selection_frame, hit_test_resize_handles,
-    add_length_drag, add_length_slider, build_thumbnail_color_image, fmt_mm, locale_slider,
-    sync_wayland_display_space,
-};
 
 /// LumaZine edits lengths in millimetres only (no unit setting yet).
 const MM: DisplayUnit = DisplayUnit::Mm;
@@ -171,7 +170,11 @@ impl UserSettings {
         if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
             let trimmed = xdg.trim();
             if !trimmed.is_empty() {
-                return Some(PathBuf::from(trimmed).join("lumazine").join("settings.json"));
+                return Some(
+                    PathBuf::from(trimmed)
+                        .join("lumazine")
+                        .join("settings.json"),
+                );
             }
         }
         std::env::var("HOME")
@@ -705,8 +708,16 @@ impl LumaZineApp {
                     !self.session.project.print_setup.softproof.enabled;
                 self.mark_all_previews_dirty();
             } else if shift && i.key_pressed(Key::W) {
-                self.session.project.print_setup.softproof.simulate_paper_white =
-                    !self.session.project.print_setup.softproof.simulate_paper_white;
+                self.session
+                    .project
+                    .print_setup
+                    .softproof
+                    .simulate_paper_white = !self
+                    .session
+                    .project
+                    .print_setup
+                    .softproof
+                    .simulate_paper_white;
                 self.mark_all_previews_dirty();
             } else if shift && i.key_pressed(Key::G) {
                 self.session.project.print_setup.softproof.gamut_warning =
@@ -838,7 +849,8 @@ impl LumaZineApp {
                 DragPayload::PoolImage(id) => id,
                 DragPayload::SlotImage { asset_id, .. } => asset_id,
             };
-            let ghost_rect = Rect::from_center_size(pos + Vec2::new(14.0, 14.0), Vec2::new(64.0, 48.0));
+            let ghost_rect =
+                Rect::from_center_size(pos + Vec2::new(14.0, 14.0), Vec2::new(64.0, 48.0));
             let layer = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Tooltip,
                 egui::Id::new("lumazine_drag_ghost"),
@@ -874,8 +886,10 @@ impl LumaZineApp {
             };
 
             // 1. Dropped onto an image slot on the active canvas?
-            if let Some(&(target_slot, _)) =
-                self.last_canvas_slot_rects.iter().find(|(_, r)| r.contains(pos))
+            if let Some(&(target_slot, _)) = self
+                .last_canvas_slot_rects
+                .iter()
+                .find(|(_, r)| r.contains(pos))
             {
                 match payload {
                     DragPayload::PoolImage(asset_id) => {
@@ -906,8 +920,10 @@ impl LumaZineApp {
             }
 
             // 2. Dropped onto a spread card in the Seitenliste?
-            if let Some(&(target_spread, _)) =
-                self.last_page_card_rects.iter().find(|(_, r)| r.contains(pos))
+            if let Some(&(target_spread, _)) = self
+                .last_page_card_rects
+                .iter()
+                .find(|(_, r)| r.contains(pos))
             {
                 if let DragPayload::PoolImage(asset_id) = payload {
                     self.place_pool_asset_on_spread(target_spread, asset_id);
@@ -977,10 +993,12 @@ impl LumaZineApp {
                             Err(e) => Err(e.into()),
                         }
                     } else {
-                        self.session.render_spread(self.active_spread, preview_dpi, true)
+                        self.session
+                            .render_spread(self.active_spread, preview_dpi, true)
                     }
                 } else {
-                    self.session.render_spread(self.active_spread, preview_dpi, true)
+                    self.session
+                        .render_spread(self.active_spread, preview_dpi, true)
                 }
             }
         };
@@ -1642,8 +1660,13 @@ impl LumaZineApp {
                     "Linkes Dock ausklappen: Bilderpool & Seitenliste (F9)",
                     "Expand left dock: image pool & sheet list (F9)",
                 ),
-                (true, false) => lang.t("Bilderpool links ausklappen (F9)", "Expand image pool (F9)"),
-                (false, true) => lang.t("Seitenliste links ausklappen (F9)", "Expand sheet list (F9)"),
+                (true, false) => {
+                    lang.t("Bilderpool links ausklappen (F9)", "Expand image pool (F9)")
+                }
+                (false, true) => lang.t(
+                    "Seitenliste links ausklappen (F9)",
+                    "Expand sheet list (F9)",
+                ),
                 (false, false) => lang.t("Linkes Dock ausklappen (F9)", "Expand left dock (F9)"),
             };
             let badge = match (has_pool, has_pages) {
@@ -1665,11 +1688,16 @@ impl LumaZineApp {
                 .show(ctx, |ui| {
                     let full_r = ui.max_rect();
                     let resp = ui
-                        .interact(full_r, egui::Id::new("left_dock_expand_btn"), Sense::click())
+                        .interact(
+                            full_r,
+                            egui::Id::new("left_dock_expand_btn"),
+                            Sense::click(),
+                        )
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .on_hover_text(tip);
                     if resp.hovered() {
-                        ui.painter().rect_filled(full_r, CornerRadius::ZERO, t.hover);
+                        ui.painter()
+                            .rect_filled(full_r, CornerRadius::ZERO, t.hover);
                     }
                     ui.painter().vline(
                         full_r.max.x,
@@ -1714,17 +1742,28 @@ impl LumaZineApp {
                             lang.t("Seitenliste", "Sheet list"),
                         );
                     } else if has_pool {
-                        ui.label(RichText::new(lang.t("Bilderpool", "Image pool")).strong().color(t.text));
+                        ui.label(
+                            RichText::new(lang.t("Bilderpool", "Image pool"))
+                                .strong()
+                                .color(t.text),
+                        );
                     } else {
-                        ui.label(RichText::new(lang.t("Seitenliste", "Sheet list")).strong().color(t.text));
+                        ui.label(
+                            RichText::new(lang.t("Seitenliste", "Sheet list"))
+                                .strong()
+                                .color(t.text),
+                        );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add_sized(
                                 [22.0, 24.0],
-                                egui::Button::new(RichText::new("◀").color(t.text_dim)).frame(false),
+                                egui::Button::new(RichText::new("◀").color(t.text_dim))
+                                    .frame(false),
                             )
-                            .on_hover_text(lang.t("Linkes Dock einklappen (F9)", "Collapse left dock (F9)"))
+                            .on_hover_text(
+                                lang.t("Linkes Dock einklappen (F9)", "Collapse left dock (F9)"),
+                            )
                             .clicked()
                         {
                             self.left_dock_collapsed = true;
@@ -1733,7 +1772,8 @@ impl LumaZineApp {
                 });
                 ui.separator();
 
-                let show_pool = has_pool && (!has_pages || self.active_left_tab == LeftDockTab::Pool);
+                let show_pool =
+                    has_pool && (!has_pages || self.active_left_tab == LeftDockTab::Pool);
                 if show_pool {
                     self.draw_filmstrip_contents(ui, false);
                 } else {
@@ -1752,8 +1792,13 @@ impl LumaZineApp {
                     "▲  Seitenliste & Bilderpool ausklappen (F8)",
                     "▲  Expand sheet list & image pool (F8)",
                 ),
-                (true, false) => lang.t("▲  Seitenliste ausklappen (F8)", "▲  Expand sheet list (F8)"),
-                (false, true) => lang.t("▲  Bilderpool ausklappen (F8)", "▲  Expand image pool (F8)"),
+                (true, false) => lang.t(
+                    "▲  Seitenliste ausklappen (F8)",
+                    "▲  Expand sheet list (F8)",
+                ),
+                (false, true) => {
+                    lang.t("▲  Bilderpool ausklappen (F8)", "▲  Expand image pool (F8)")
+                }
                 (false, false) => lang.t("▲  Ausklappen (F8)", "▲  Expand (F8)"),
             };
             egui::TopBottomPanel::bottom("bottom_dock_collapsed_strip")
@@ -1777,7 +1822,8 @@ impl LumaZineApp {
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .on_hover_text(label);
                     if resp.hovered() {
-                        ui.painter().rect_filled(full_r, CornerRadius::ZERO, t.hover);
+                        ui.painter()
+                            .rect_filled(full_r, CornerRadius::ZERO, t.hover);
                     }
                     ui.painter().hline(
                         full_r.x_range(),
@@ -1834,7 +1880,11 @@ impl LumaZineApp {
                             .color(t.text),
                         );
                     } else {
-                        ui.label(RichText::new(lang.t("Bilderpool", "Image pool")).strong().color(t.text));
+                        ui.label(
+                            RichText::new(lang.t("Bilderpool", "Image pool"))
+                                .strong()
+                                .color(t.text),
+                        );
                     }
 
                     if has_pages {
@@ -1857,9 +1907,12 @@ impl LumaZineApp {
                         if ui
                             .add_sized(
                                 [22.0, 24.0],
-                                egui::Button::new(RichText::new("▼").color(t.text_dim)).frame(false),
+                                egui::Button::new(RichText::new("▼").color(t.text_dim))
+                                    .frame(false),
                             )
-                            .on_hover_text(lang.t("Unteres Dock einklappen (F8)", "Collapse bottom dock (F8)"))
+                            .on_hover_text(
+                                lang.t("Unteres Dock einklappen (F8)", "Collapse bottom dock (F8)"),
+                            )
                             .clicked()
                         {
                             self.bottom_dock_collapsed = true;
@@ -2312,7 +2365,10 @@ impl LumaZineApp {
                 if idx == 0 {
                     labels.push(self.lang.t("Umschlag", "Cover").to_string());
                 } else {
-                    labels.push(format!("S.{}/{}", spread.left_page_number, spread.right_page_number));
+                    labels.push(format!(
+                        "S.{}/{}",
+                        spread.left_page_number, spread.right_page_number
+                    ));
                 }
             }
         }
@@ -2343,8 +2399,8 @@ impl LumaZineApp {
         scroll.show(ui, |ui| {
             let paint_all = |ui: &mut Ui, this: &mut Self| {
                 for idx in 0..spread_count {
-                    let is_active = this.active_spread == idx
-                        && this.canvas_mode == CanvasMode::SpreadEditor;
+                    let is_active =
+                        this.active_spread == idx && this.canvas_mode == CanvasMode::SpreadEditor;
                     let (card_rect, card_resp) = ui.allocate_exact_size(card_size, Sense::click());
                     this.last_page_card_rects.push((idx, card_rect));
 
@@ -2389,8 +2445,14 @@ impl LumaZineApp {
                         );
                         // Subtle center fold hairline inside thumbnail
                         p.line_segment(
-                            [Pos2::new(r.center().x, r.top()), Pos2::new(r.center().x, r.bottom())],
-                            Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(120, 120, 120, 130)),
+                            [
+                                Pos2::new(r.center().x, r.top()),
+                                Pos2::new(r.center().x, r.bottom()),
+                            ],
+                            Stroke::new(
+                                0.8_f32,
+                                Color32::from_rgba_unmultiplied(120, 120, 120, 130),
+                            ),
                         );
                     } else {
                         p.rect_filled(thumb_box, CornerRadius::ZERO, Color32::WHITE);
@@ -2431,7 +2493,9 @@ impl LumaZineApp {
 
                     // Drag hover highlight when dragging a pool photo over a spread card
                     if matches!(this.active_drag, Some(DragPayload::PoolImage(_)))
-                        && this.last_drag_pos.is_some_and(|pos| card_rect.contains(pos))
+                        && this
+                            .last_drag_pos
+                            .is_some_and(|pos| card_rect.contains(pos))
                     {
                         p.rect_stroke(
                             card_rect,
@@ -2469,7 +2533,10 @@ impl LumaZineApp {
                     t.text_dim,
                 );
                 if add_resp
-                    .on_hover_text(lang.t("4 neue Seiten (1 Bogen) hinzufügen", "Add 4 new pages (1 sheet)"))
+                    .on_hover_text(lang.t(
+                        "4 neue Seiten (1 Bogen) hinzufügen",
+                        "Add 4 new pages (1 sheet)",
+                    ))
                     .clicked()
                 {
                     this.run_cmd(ZineCommand::AddPages4);
@@ -3793,7 +3860,10 @@ impl LumaZineApp {
         let lang = self.lang;
 
         if self.right_dock_collapsed {
-            let tip = lang.t("Einstellungen ausklappen (F10)", "Expand print settings (F10)");
+            let tip = lang.t(
+                "Einstellungen ausklappen (F10)",
+                "Expand print settings (F10)",
+            );
             egui::SidePanel::right("right_dock_collapsed_strip")
                 .exact_width(24.0)
                 .resizable(false)
@@ -3807,11 +3877,16 @@ impl LumaZineApp {
                 .show(ctx, |ui| {
                     let full_r = ui.max_rect();
                     let resp = ui
-                        .interact(full_r, egui::Id::new("right_dock_expand_btn"), Sense::click())
+                        .interact(
+                            full_r,
+                            egui::Id::new("right_dock_expand_btn"),
+                            Sense::click(),
+                        )
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .on_hover_text(tip);
                     if resp.hovered() {
-                        ui.painter().rect_filled(full_r, CornerRadius::ZERO, t.hover);
+                        ui.painter()
+                            .rect_filled(full_r, CornerRadius::ZERO, t.hover);
                     }
                     ui.painter().vline(
                         full_r.min.x,
@@ -3863,9 +3938,13 @@ impl LumaZineApp {
                         if ui
                             .add_sized(
                                 [22.0, 24.0],
-                                egui::Button::new(RichText::new("▶").color(t.text_dim)).frame(false),
+                                egui::Button::new(RichText::new("▶").color(t.text_dim))
+                                    .frame(false),
                             )
-                            .on_hover_text(lang.t("Rechtes Dock an den Rand klappen (F10)", "Collapse right dock (F10)"))
+                            .on_hover_text(lang.t(
+                                "Rechtes Dock an den Rand klappen (F10)",
+                                "Collapse right dock (F10)",
+                            ))
                             .clicked()
                         {
                             self.right_dock_collapsed = true;
@@ -3879,7 +3958,10 @@ impl LumaZineApp {
                         self.draw_dock_section(
                             ui,
                             "format",
-                            lang.t("Papierformat & 3-Ebenen-Geometrie", "Paper Format & 3-Layer Geometry"),
+                            lang.t(
+                                "Papierformat & 3-Ebenen-Geometrie",
+                                "Paper Format & 3-Layer Geometry",
+                            ),
                             true,
                             false,
                             Self::ui_section_format,
@@ -3907,7 +3989,10 @@ impl LumaZineApp {
                         self.draw_dock_section(
                             ui,
                             "print",
-                            lang.t("Drucker, Papierprofile & Manueller Duplex", "Printer, Paper & Manual Duplex"),
+                            lang.t(
+                                "Drucker, Papierprofile & Manueller Duplex",
+                                "Printer, Paper & Manual Duplex",
+                            ),
                             true,
                             true,
                             Self::ui_section_print_and_duplex,
@@ -3915,7 +4000,10 @@ impl LumaZineApp {
                         self.draw_dock_section(
                             ui,
                             "export_pdf",
-                            lang.t("Export & Print-on-Demand (PDF)", "Export & Print-on-Demand (PDF)"),
+                            lang.t(
+                                "Export & Print-on-Demand (PDF)",
+                                "Export & Print-on-Demand (PDF)",
+                            ),
                             true,
                             false,
                             Self::ui_section_export_and_pdf,
@@ -3973,10 +4061,30 @@ impl LumaZineApp {
                 bleed: f64,
             }
             let presets = [
-                FormatPreset { label: "140×140 / A4", sheet: (297.0, 210.0), trim: (140.0, 140.0), bleed: 2.0 },
-                FormatPreset { label: "A5 / A4", sheet: (297.0, 210.0), trim: (148.0, 210.0), bleed: 0.0 },
-                FormatPreset { label: "A4 / A3", sheet: (420.0, 297.0), trim: (210.0, 297.0), bleed: 0.0 },
-                FormatPreset { label: "200×200 / A3+", sheet: (483.0, 329.0), trim: (200.0, 200.0), bleed: 3.0 },
+                FormatPreset {
+                    label: "140×140 / A4",
+                    sheet: (297.0, 210.0),
+                    trim: (140.0, 140.0),
+                    bleed: 2.0,
+                },
+                FormatPreset {
+                    label: "A5 / A4",
+                    sheet: (297.0, 210.0),
+                    trim: (148.0, 210.0),
+                    bleed: 0.0,
+                },
+                FormatPreset {
+                    label: "A4 / A3",
+                    sheet: (420.0, 297.0),
+                    trim: (210.0, 297.0),
+                    bleed: 0.0,
+                },
+                FormatPreset {
+                    label: "200×200 / A3+",
+                    sheet: (483.0, 329.0),
+                    trim: (200.0, 200.0),
+                    bleed: 3.0,
+                },
             ];
             let cur_g = self.session.project.geometry.clone();
             let mut matched_any = false;
@@ -3990,15 +4098,26 @@ impl LumaZineApp {
                     matched_any = true;
                 }
                 let btn = if is_active {
-                    egui::Button::new(RichText::new(p.label).small().strong().color(Color32::WHITE))
-                        .fill(t.accent)
+                    egui::Button::new(
+                        RichText::new(p.label)
+                            .small()
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(t.accent)
                 } else {
                     egui::Button::new(RichText::new(p.label).small().color(t.text)).fill(t.field)
                 };
                 if ui.add(btn).clicked() {
                     if let Ok(g) = ZineGeometry::new(
-                        SizeMm { width_mm: p.sheet.0, height_mm: p.sheet.1 },
-                        SizeMm { width_mm: p.trim.0, height_mm: p.trim.1 },
+                        SizeMm {
+                            width_mm: p.sheet.0,
+                            height_mm: p.sheet.1,
+                        },
+                        SizeMm {
+                            width_mm: p.trim.0,
+                            height_mm: p.trim.1,
+                        },
                         p.bleed,
                         self.session.project.geometry.printer_margin_mm,
                     ) {
@@ -4026,17 +4145,37 @@ impl LumaZineApp {
         egui::Grid::new("geom_grid").num_columns(2).show(ui, |ui| {
             ui.label(lang.t("1. Druckbogen:", "1. Sheet:"));
             ui.horizontal(|ui| {
-                changed |= add_length_drag(ui, &mut geom.sheet_size.width_mm, 100.0..=1000.0, 0.5, "", MM).changed();
+                changed |= add_length_drag(
+                    ui,
+                    &mut geom.sheet_size.width_mm,
+                    100.0..=1000.0,
+                    0.5,
+                    "",
+                    MM,
+                )
+                .changed();
                 ui.label("×");
-                changed |= add_length_drag(ui, &mut geom.sheet_size.height_mm, 100.0..=1000.0, 0.5, "", MM).changed();
+                changed |= add_length_drag(
+                    ui,
+                    &mut geom.sheet_size.height_mm,
+                    100.0..=1000.0,
+                    0.5,
+                    "",
+                    MM,
+                )
+                .changed();
             });
             ui.end_row();
 
             ui.label(lang.t("2. Endformat:", "2. Trim:"));
             ui.horizontal(|ui| {
-                changed |= add_length_drag(ui, &mut geom.trim_size.width_mm, 50.0..=500.0, 0.5, "", MM).changed();
+                changed |=
+                    add_length_drag(ui, &mut geom.trim_size.width_mm, 50.0..=500.0, 0.5, "", MM)
+                        .changed();
                 ui.label("×");
-                changed |= add_length_drag(ui, &mut geom.trim_size.height_mm, 50.0..=500.0, 0.5, "", MM).changed();
+                changed |=
+                    add_length_drag(ui, &mut geom.trim_size.height_mm, 50.0..=500.0, 0.5, "", MM)
+                        .changed();
             });
             ui.end_row();
 
@@ -4045,7 +4184,8 @@ impl LumaZineApp {
             ui.end_row();
 
             ui.label(lang.t("Drucker-Rand:", "Printer margin:"));
-            changed |= add_length_drag(ui, &mut geom.printer_margin_mm, 0.0..=20.0, 0.25, "", MM).changed();
+            changed |= add_length_drag(ui, &mut geom.printer_margin_mm, 0.0..=20.0, 0.25, "", MM)
+                .changed();
             ui.end_row();
         });
         if changed {
@@ -4092,8 +4232,16 @@ impl LumaZineApp {
             egui::ComboBox::from_id_salt("mark_mode_cb")
                 .selected_text(format!("{mark_mode:?}"))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut mark_mode, MarkMode::CropAndFoldMarks, lang.t("Schnitt- & Falzmarken", "Crop & Fold"));
-                    ui.selectable_value(&mut mark_mode, MarkMode::FoldMarksOnly, lang.t("Nur Falzmarken", "Fold Only"));
+                    ui.selectable_value(
+                        &mut mark_mode,
+                        MarkMode::CropAndFoldMarks,
+                        lang.t("Schnitt- & Falzmarken", "Crop & Fold"),
+                    );
+                    ui.selectable_value(
+                        &mut mark_mode,
+                        MarkMode::FoldMarksOnly,
+                        lang.t("Nur Falzmarken", "Fold Only"),
+                    );
                     ui.selectable_value(&mut mark_mode, MarkMode::Off, lang.t("Aus", "Off"));
                 });
         });
@@ -4107,9 +4255,21 @@ impl LumaZineApp {
             egui::ComboBox::from_id_salt("gutter_rule_cb")
                 .selected_text(format!("{rule:?}"))
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut rule, GutterRule::OnlyCenterSpread, lang.t("Nur Mittelblatt", "Only Center"));
-                    ui.selectable_value(&mut rule, GutterRule::AllSpreads, lang.t("Alle Doppelseiten", "All Spreads"));
-                    ui.selectable_value(&mut rule, GutterRule::Never, lang.t("Nie über Bund", "Never"));
+                    ui.selectable_value(
+                        &mut rule,
+                        GutterRule::OnlyCenterSpread,
+                        lang.t("Nur Mittelblatt", "Only Center"),
+                    );
+                    ui.selectable_value(
+                        &mut rule,
+                        GutterRule::AllSpreads,
+                        lang.t("Alle Doppelseiten", "All Spreads"),
+                    );
+                    ui.selectable_value(
+                        &mut rule,
+                        GutterRule::Never,
+                        lang.t("Nie über Bund", "Never"),
+                    );
                 });
         });
         if rule != self.session.project.gutter_rule {
@@ -4120,8 +4280,16 @@ impl LumaZineApp {
     fn ui_section_layout(&mut self, ui: &mut Ui) {
         let lang = self.lang;
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.active_page_side, PageSide::Left, lang.t("Linke Seite", "Left Page"));
-            ui.selectable_value(&mut self.active_page_side, PageSide::Right, lang.t("Rechte Seite", "Right Page"));
+            ui.selectable_value(
+                &mut self.active_page_side,
+                PageSide::Left,
+                lang.t("Linke Seite", "Left Page"),
+            );
+            ui.selectable_value(
+                &mut self.active_page_side,
+                PageSide::Right,
+                lang.t("Rechte Seite", "Right Page"),
+            );
         });
         ui.add_space(4.0);
 
@@ -4131,7 +4299,10 @@ impl LumaZineApp {
                     let allowed = self.session.project.is_center_spread(self.active_spread)
                         || self.session.project.gutter_rule == GutterRule::AllSpreads;
                     if ui
-                        .add_enabled(allowed, egui::Button::new(format!("↔ {}", tmpl.id())).small())
+                        .add_enabled(
+                            allowed,
+                            egui::Button::new(format!("↔ {}", tmpl.id())).small(),
+                        )
                         .clicked()
                     {
                         self.run_cmd(ZineCommand::ApplySpreadTemplate {
@@ -4154,23 +4325,25 @@ impl LumaZineApp {
         ui.add_space(6.0);
         let mut m = self.session.project.default_margins;
         let mut changed = false;
-        egui::Grid::new("margins_grid").num_columns(2).show(ui, |ui| {
-            ui.label(lang.t("Außenrand:", "Outer:"));
-            changed |= add_length_slider(ui, &mut m.outer_mm, 0.0..=40.0, MM).changed();
-            ui.end_row();
-            ui.label(lang.t("Bundsteg:", "Gutter:"));
-            changed |= add_length_slider(ui, &mut m.inner_gutter_mm, 0.0..=40.0, MM).changed();
-            ui.end_row();
-            ui.label(lang.t("Oben:", "Top:"));
-            changed |= add_length_slider(ui, &mut m.top_mm, 0.0..=40.0, MM).changed();
-            ui.end_row();
-            ui.label(lang.t("Unten:", "Bottom:"));
-            changed |= add_length_slider(ui, &mut m.bottom_mm, 0.0..=50.0, MM).changed();
-            ui.end_row();
-            ui.label(lang.t("Abstand:", "Gap:"));
-            changed |= add_length_slider(ui, &mut m.cell_gap_mm, 0.0..=15.0, MM).changed();
-            ui.end_row();
-        });
+        egui::Grid::new("margins_grid")
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(lang.t("Außenrand:", "Outer:"));
+                changed |= add_length_slider(ui, &mut m.outer_mm, 0.0..=40.0, MM).changed();
+                ui.end_row();
+                ui.label(lang.t("Bundsteg:", "Gutter:"));
+                changed |= add_length_slider(ui, &mut m.inner_gutter_mm, 0.0..=40.0, MM).changed();
+                ui.end_row();
+                ui.label(lang.t("Oben:", "Top:"));
+                changed |= add_length_slider(ui, &mut m.top_mm, 0.0..=40.0, MM).changed();
+                ui.end_row();
+                ui.label(lang.t("Unten:", "Bottom:"));
+                changed |= add_length_slider(ui, &mut m.bottom_mm, 0.0..=50.0, MM).changed();
+                ui.end_row();
+                ui.label(lang.t("Abstand:", "Gap:"));
+                changed |= add_length_slider(ui, &mut m.cell_gap_mm, 0.0..=15.0, MM).changed();
+                ui.end_row();
+            });
         if changed {
             self.run_cmd(ZineCommand::SetDefaultMargins(m));
         }
@@ -4190,7 +4363,8 @@ impl LumaZineApp {
                 .small_button(lang.t("➕ Bildrahmen", "➕ Image frame"))
                 .clicked()
             {
-                let grid = GridRect::new(col_off + 2, 2, 8.min(page_cols.saturating_sub(2)).max(1), 8);
+                let grid =
+                    GridRect::new(col_off + 2, 2, 8.min(page_cols.saturating_sub(2)).max(1), 8);
                 self.run_cmd(ZineCommand::AddImageSlot {
                     spread_index: self.active_spread,
                     grid,
@@ -4267,20 +4441,36 @@ impl LumaZineApp {
                 let max_cols = self.session.project.page_grid_cols.saturating_mul(2);
                 let max_rows = self.session.project.page_grid_rows;
                 let mut g_changed = false;
-                egui::Grid::new("slot_grid_edit").num_columns(2).show(ui, |ui| {
-                    ui.label("Col / Span:");
-                    ui.horizontal(|ui| {
-                        g_changed |= ui.add(egui::DragValue::new(&mut g.col).range(0..=max_cols.saturating_sub(1))).changed();
-                        g_changed |= ui.add(egui::DragValue::new(&mut g.col_span).range(1..=max_cols)).changed();
+                egui::Grid::new("slot_grid_edit")
+                    .num_columns(2)
+                    .show(ui, |ui| {
+                        ui.label("Col / Span:");
+                        ui.horizontal(|ui| {
+                            g_changed |= ui
+                                .add(
+                                    egui::DragValue::new(&mut g.col)
+                                        .range(0..=max_cols.saturating_sub(1)),
+                                )
+                                .changed();
+                            g_changed |= ui
+                                .add(egui::DragValue::new(&mut g.col_span).range(1..=max_cols))
+                                .changed();
+                        });
+                        ui.end_row();
+                        ui.label("Row / Span:");
+                        ui.horizontal(|ui| {
+                            g_changed |= ui
+                                .add(
+                                    egui::DragValue::new(&mut g.row)
+                                        .range(0..=max_rows.saturating_sub(1)),
+                                )
+                                .changed();
+                            g_changed |= ui
+                                .add(egui::DragValue::new(&mut g.row_span).range(1..=max_rows))
+                                .changed();
+                        });
+                        ui.end_row();
                     });
-                    ui.end_row();
-                    ui.label("Row / Span:");
-                    ui.horizontal(|ui| {
-                        g_changed |= ui.add(egui::DragValue::new(&mut g.row).range(0..=max_rows.saturating_sub(1))).changed();
-                        g_changed |= ui.add(egui::DragValue::new(&mut g.row_span).range(1..=max_rows)).changed();
-                    });
-                    ui.end_row();
-                });
                 if g_changed {
                     self.run_cmd(ZineCommand::ResizeImageSlot {
                         spread_index: self.active_spread,
@@ -4293,9 +4483,15 @@ impl LumaZineApp {
                 let mut pan_x = slot.pan_x;
                 let mut pan_y = slot.pan_y;
                 let mut crop_changed = false;
-                crop_changed |= ui.add(locale_slider(&mut zoom, 1.0..=4.0).text("Zoom")).changed();
-                crop_changed |= ui.add(locale_slider(&mut pan_x, -1.0..=1.0).text("Pan X")).changed();
-                crop_changed |= ui.add(locale_slider(&mut pan_y, -1.0..=1.0).text("Pan Y")).changed();
+                crop_changed |= ui
+                    .add(locale_slider(&mut zoom, 1.0..=4.0).text("Zoom"))
+                    .changed();
+                crop_changed |= ui
+                    .add(locale_slider(&mut pan_x, -1.0..=1.0).text("Pan X"))
+                    .changed();
+                crop_changed |= ui
+                    .add(locale_slider(&mut pan_y, -1.0..=1.0).text("Pan Y"))
+                    .changed();
                 if crop_changed {
                     self.run_cmd(ZineCommand::UpdateSlotCrop {
                         spread_index: self.active_spread,
@@ -4312,9 +4508,12 @@ impl LumaZineApp {
             }
         } else {
             ui.label(
-                RichText::new(lang.t("Bildrahmen auf dem Canvas anklicken.", "Click an image slot on canvas."))
-                    .small()
-                    .color(t.text_dim),
+                RichText::new(lang.t(
+                    "Bildrahmen auf dem Canvas anklicken.",
+                    "Click an image slot on canvas.",
+                ))
+                .small()
+                .color(t.text_dim),
             );
         }
 
@@ -4342,8 +4541,14 @@ impl LumaZineApp {
                     let mut text = ts.text.clone();
                     let mut changed = false;
                     ui.horizontal(|ui| {
-                        changed |= ui.checkbox(&mut visible, format!("T {:?}", ts.role)).changed();
-                        if visible && ui.small_button(lang.t("Auf Seite bearbeiten", "Edit on page")).clicked() {
+                        changed |= ui
+                            .checkbox(&mut visible, format!("T {:?}", ts.role))
+                            .changed();
+                        if visible
+                            && ui
+                                .small_button(lang.t("Auf Seite bearbeiten", "Edit on page"))
+                                .clicked()
+                        {
                             self.editing_text_slot = Some(ts.id);
                             self.selected_image_slot = None;
                         }
@@ -4385,7 +4590,9 @@ impl LumaZineApp {
                 })
                 .show_ui(ui, |ui| {
                     for q in &printers {
-                        inner_changed |= ui.selectable_value(&mut inner.queue_name, q.clone(), q).changed();
+                        inner_changed |= ui
+                            .selectable_value(&mut inner.queue_name, q.clone(), q)
+                            .changed();
                     }
                 });
             if ui.small_button("↻").clicked() {
@@ -4417,7 +4624,11 @@ impl LumaZineApp {
             .show_ui(ui, |ui| {
                 for intent in RenderingIntent::ALL {
                     inner_changed |= ui
-                        .selectable_value(&mut inner.rendering_intent, intent, format!("{intent:?}"))
+                        .selectable_value(
+                            &mut inner.rendering_intent,
+                            intent,
+                            format!("{intent:?}"),
+                        )
                         .changed();
                 }
             });
@@ -4430,7 +4641,10 @@ impl LumaZineApp {
         if ui
             .checkbox(
                 &mut has_cover,
-                lang.t("Separates Umschlagpapier / ICC", "Separate Cover Paper / ICC"),
+                lang.t(
+                    "Separates Umschlagpapier / ICC",
+                    "Separate Cover Paper / ICC",
+                ),
             )
             .changed()
         {
@@ -4479,7 +4693,10 @@ impl LumaZineApp {
             off_changed |= add_length_drag(ui, &mut dy, -10.0..=10.0, 0.1, "Y ", MM).changed();
         });
         if off_changed {
-            self.run_cmd(ZineCommand::SetDuplexOffset { dx_mm: dx, dy_mm: dy });
+            self.run_cmd(ZineCommand::SetDuplexOffset {
+                dx_mm: dx,
+                dy_mm: dy,
+            });
         }
 
         ui.horizontal(|ui| {
@@ -4503,12 +4720,23 @@ impl LumaZineApp {
         if let Ok(passes) = build_print_passes(&self.session.project) {
             for pass in passes {
                 let label = match pass.kind {
-                    PrintPassKind::CoverFront => lang.t("1. Umschlag Vorderseite drucken", "1. Print Cover Front"),
-                    PrintPassKind::CoverBack => lang.t("2. Umschlag Rückseite drucken", "2. Print Cover Back"),
-                    PrintPassKind::InnerFronts => lang.t("3. Inhalt Vorderseiten drucken", "3. Print Inner Fronts"),
-                    PrintPassKind::InnerBacks => lang.t("4. Inhalt Rückseiten drucken", "4. Print Inner Backs"),
+                    PrintPassKind::CoverFront => {
+                        lang.t("1. Umschlag Vorderseite drucken", "1. Print Cover Front")
+                    }
+                    PrintPassKind::CoverBack => {
+                        lang.t("2. Umschlag Rückseite drucken", "2. Print Cover Back")
+                    }
+                    PrintPassKind::InnerFronts => {
+                        lang.t("3. Inhalt Vorderseiten drucken", "3. Print Inner Fronts")
+                    }
+                    PrintPassKind::InnerBacks => {
+                        lang.t("4. Inhalt Rückseiten drucken", "4. Print Inner Backs")
+                    }
                 };
-                if ui.button(format!("{label} ({})", pass.sheet_sides.len())).clicked() {
+                if ui
+                    .button(format!("{label} ({})", pass.sheet_sides.len()))
+                    .clicked()
+                {
                     let _ = self.session.execute_print_pass(pass.kind, false);
                 }
             }
@@ -4796,7 +5024,11 @@ fn draw_undo_redo_button(
     enabled: bool,
 ) -> egui::Response {
     let size = Vec2::new(28.0, 24.0);
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
 
     let bg = if !enabled {
@@ -4813,7 +5045,11 @@ fn draw_undo_redo_button(
     } else {
         tokens.field_border
     };
-    let fg = if enabled { tokens.text } else { tokens.text_faint };
+    let fg = if enabled {
+        tokens.text
+    } else {
+        tokens.text_faint
+    };
 
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(4), bg);
@@ -4850,8 +5086,14 @@ fn draw_undo_redo_button(
     for seg in shaft_pts.windows(2) {
         p.line_segment([seg[0], seg[1]], stroke);
     }
-    p.line_segment([p_tip, Pos2::new(p_tip.x - dir * 3.6, p_tip.y - 3.2)], stroke);
-    p.line_segment([p_tip, Pos2::new(p_tip.x - dir * 3.6, p_tip.y + 3.2)], stroke);
+    p.line_segment(
+        [p_tip, Pos2::new(p_tip.x - dir * 3.6, p_tip.y - 3.2)],
+        stroke,
+    );
+    p.line_segment(
+        [p_tip, Pos2::new(p_tip.x - dir * 3.6, p_tip.y + 3.2)],
+        stroke,
+    );
 
     resp
 }
@@ -4871,19 +5113,34 @@ fn draw_grid_toolbar_button(ui: &mut Ui, tokens: &Tokens, active: bool) -> egui:
     } else {
         tokens.field_border
     };
-    let fg = if active { tokens.accent } else { tokens.text_dim };
+    let fg = if active {
+        tokens.accent
+    } else {
+        tokens.text_dim
+    };
 
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(4), bg);
-    p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, border), StrokeKind::Middle);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0_f32, border),
+        StrokeKind::Middle,
+    );
     let inner = rect.shrink2(Vec2::new(6.0, 5.0));
     let st = Stroke::new(1.1_f32, fg);
     p.rect_stroke(inner, CornerRadius::ZERO, st, StrokeKind::Middle);
     for frac in [1.0_f32 / 3.0, 2.0_f32 / 3.0] {
         let x = inner.left() + inner.width() * frac;
-        p.line_segment([Pos2::new(x, inner.top()), Pos2::new(x, inner.bottom())], st);
+        p.line_segment(
+            [Pos2::new(x, inner.top()), Pos2::new(x, inner.bottom())],
+            st,
+        );
         let y = inner.top() + inner.height() * frac;
-        p.line_segment([Pos2::new(inner.left(), y), Pos2::new(inner.right(), y)], st);
+        p.line_segment(
+            [Pos2::new(inner.left(), y), Pos2::new(inner.right(), y)],
+            st,
+        );
     }
     resp
 }
@@ -5007,11 +5264,20 @@ fn draw_slot_guides_toolbar_button(ui: &mut Ui, tokens: &Tokens, active: bool) -
     } else {
         tokens.field_border
     };
-    let fg = if active { tokens.accent } else { tokens.text_dim };
+    let fg = if active {
+        tokens.accent
+    } else {
+        tokens.text_dim
+    };
 
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(4), bg);
-    p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, border), StrokeKind::Middle);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0_f32, border),
+        StrokeKind::Middle,
+    );
     let inner = rect.shrink2(Vec2::new(6.0, 5.0));
     draw_dashed_rect(p, inner, 3.0, 2.0, Stroke::new(1.3_f32, fg));
     resp
@@ -5032,20 +5298,35 @@ fn draw_rulers_toolbar_button(ui: &mut Ui, tokens: &Tokens, active: bool) -> egu
     } else {
         tokens.field_border
     };
-    let fg = if active { tokens.accent } else { tokens.text_dim };
+    let fg = if active {
+        tokens.accent
+    } else {
+        tokens.text_dim
+    };
 
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(4), bg);
-    p.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0_f32, border), StrokeKind::Middle);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(4),
+        Stroke::new(1.0_f32, border),
+        StrokeKind::Middle,
+    );
     let inner = rect.shrink2(Vec2::new(5.0, 5.0));
     let st = Stroke::new(1.3_f32, fg);
     p.line_segment([inner.left_top(), inner.right_top()], st);
     p.line_segment([inner.left_top(), inner.left_bottom()], st);
     for step in [0.25_f32, 0.5, 0.75] {
         let x = inner.left() + inner.width() * step;
-        p.line_segment([Pos2::new(x, inner.top()), Pos2::new(x, inner.top() + 3.5)], st);
+        p.line_segment(
+            [Pos2::new(x, inner.top()), Pos2::new(x, inner.top() + 3.5)],
+            st,
+        );
         let y = inner.top() + inner.height() * step;
-        p.line_segment([Pos2::new(inner.left(), y), Pos2::new(inner.left() + 3.5, y)], st);
+        p.line_segment(
+            [Pos2::new(inner.left(), y), Pos2::new(inner.left() + 3.5, y)],
+            st,
+        );
     }
     resp
 }
@@ -5074,10 +5355,38 @@ fn draw_dashed_line(
 }
 
 fn draw_dashed_rect(painter: &egui::Painter, rect: Rect, dash: f32, gap: f32, stroke: Stroke) {
-    draw_dashed_line(painter, rect.left_top(), rect.right_top(), dash, gap, stroke);
-    draw_dashed_line(painter, rect.right_top(), rect.right_bottom(), dash, gap, stroke);
-    draw_dashed_line(painter, rect.right_bottom(), rect.left_bottom(), dash, gap, stroke);
-    draw_dashed_line(painter, rect.left_bottom(), rect.left_top(), dash, gap, stroke);
+    draw_dashed_line(
+        painter,
+        rect.left_top(),
+        rect.right_top(),
+        dash,
+        gap,
+        stroke,
+    );
+    draw_dashed_line(
+        painter,
+        rect.right_top(),
+        rect.right_bottom(),
+        dash,
+        gap,
+        stroke,
+    );
+    draw_dashed_line(
+        painter,
+        rect.right_bottom(),
+        rect.left_bottom(),
+        dash,
+        gap,
+        stroke,
+    );
+    draw_dashed_line(
+        painter,
+        rect.left_bottom(),
+        rect.left_top(),
+        dash,
+        gap,
+        stroke,
+    );
 }
 
 fn draw_mm_rulers(
@@ -5108,7 +5417,10 @@ fn draw_mm_rulers(
         let x = canvas_rect.left() + mm * scale;
         if x >= top_bar.left() && x <= top_bar.right() {
             painter.line_segment(
-                [Pos2::new(x, top_bar.bottom() - 6.0), Pos2::new(x, top_bar.bottom())],
+                [
+                    Pos2::new(x, top_bar.bottom() - 6.0),
+                    Pos2::new(x, top_bar.bottom()),
+                ],
                 tick_stroke,
             );
             if (mm as i32) % 20 == 0 {
@@ -5129,7 +5441,10 @@ fn draw_mm_rulers(
         let y = canvas_rect.top() + my * scale;
         if y >= left_bar.top() && y <= left_bar.bottom() {
             painter.line_segment(
-                [Pos2::new(left_bar.right() - 6.0, y), Pos2::new(left_bar.right(), y)],
+                [
+                    Pos2::new(left_bar.right() - 6.0, y),
+                    Pos2::new(left_bar.right(), y),
+                ],
                 tick_stroke,
             );
         }
@@ -5210,8 +5525,6 @@ fn buffer16_to_color_image(buf: &ImageBuffer16) -> ColorImage {
     ColorImage::from_rgb([buf.width as usize, buf.height as usize], &rgb8)
 }
 
-
-
 /// Computes the `✥` move-handle pill rect placed cleanly clear of the top-center `N` resize handle.
 fn move_handle_rect(r_scr: Rect, canvas_rect: Rect) -> Rect {
     let y = if r_scr.top() - canvas_rect.top() >= 28.0 {
@@ -5226,7 +5539,11 @@ fn move_handle_rect(r_scr: Rect, canvas_rect: Rect) -> Rect {
 /// Move grip above a selected frame, styled like the resize handles.
 fn draw_move_handle(p: &egui::Painter, mv_rect: Rect, hover_pos: Option<Pos2>) {
     let is_hovered = hover_pos.is_some_and(|h| mv_rect.expand(6.0).contains(h));
-    let draw_r = if is_hovered { mv_rect.expand(1.5) } else { mv_rect };
+    let draw_r = if is_hovered {
+        mv_rect.expand(1.5)
+    } else {
+        mv_rect
+    };
     let (fill, rim) = if is_hovered {
         (SELECTION_COLOR, SELECTION_HANDLE_FILL)
     } else {
@@ -5456,7 +5773,10 @@ mod tests {
             12,
             false,
         );
-        assert_eq!(moved_up.row, 0, "dragging upward from row 1 must reach row 0");
+        assert_eq!(
+            moved_up.row, 0,
+            "dragging upward from row 1 must reach row 0"
+        );
 
         // Drag diagonally across the spine when allow_gutter == false:
         // must snap cleanly to right page without freezing vertical movement!
@@ -5487,8 +5807,16 @@ mod tests {
         // Drag SE corner into right page (col=15) and down to row=9 with allow_gutter=false
         let resized = compute_grid_resize_candidate(orig, ResizeHandle::Se, 15, 9, 12, 12, false);
         assert_eq!(resized.col, 4);
-        assert_eq!(resized.col + resized.col_span, 12, "clamped cleanly at spine");
-        assert_eq!(resized.row + resized.row_span, 10, "vertical resize must not stall");
+        assert_eq!(
+            resized.col + resized.col_span,
+            12,
+            "clamped cleanly at spine"
+        );
+        assert_eq!(
+            resized.row + resized.row_span,
+            10,
+            "vertical resize must not stall"
+        );
     }
 
     #[test]
@@ -5518,7 +5846,9 @@ mod tests {
             })
             .expect("assign fit");
         assert_eq!(
-            session.project.spreads[0].find_image_slot(slot_id).map(|sl| sl.fit),
+            session.project.spreads[0]
+                .find_image_slot(slot_id)
+                .map(|sl| sl.fit),
             Some(ImageFit::Fit)
         );
 
@@ -5531,7 +5861,9 @@ mod tests {
             })
             .expect("assign fill");
         assert_eq!(
-            session.project.spreads[0].find_image_slot(slot_id).map(|sl| sl.fit),
+            session.project.spreads[0]
+                .find_image_slot(slot_id)
+                .map(|sl| sl.fit),
             Some(ImageFit::Fill)
         );
     }
@@ -5550,7 +5882,10 @@ mod tests {
         // Frame 1: Spread Editor with miniature spread thumbnails populated
         let _ = ctx.run(raw.clone(), |ctx| app.render_ui(ctx));
         assert!(app.preview_texture.is_some());
-        assert_eq!(app.spread_thumb_textures.len(), app.session.project.spreads.len());
+        assert_eq!(
+            app.spread_thumb_textures.len(),
+            app.session.project.spreads.len()
+        );
         assert!((ctx.zoom_factor() - 1.0).abs() < 1e-4);
 
         // Frame 2: Inline text editing active on CoverTitle
@@ -5571,6 +5906,9 @@ mod tests {
         let before = app.zoom;
         let _ = ctx.run(wheel_raw, |ctx| app.render_ui(ctx));
         assert!(app.zoom > before, "Ctrl+Wheel should zoom canvas");
-        assert!((ctx.zoom_factor() - 1.0).abs() < 1e-4, "GUI zoom must stay 1.0");
+        assert!(
+            (ctx.zoom_factor() - 1.0).abs() < 1e-4,
+            "GUI zoom must stay 1.0"
+        );
     }
 }

@@ -27,7 +27,9 @@ use thiserror::Error;
 /// Grid & template errors.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum GridError {
-    #[error("grid rectangle ({col},{row} +{col_span}x{row_span}) is out of bounds for {max_cols}x{max_rows}")]
+    #[error(
+        "grid rectangle ({col},{row} +{col_span}x{row_span}) is out of bounds for {max_cols}x{max_rows}"
+    )]
     OutOfBounds {
         col: u8,
         row: u8,
@@ -184,9 +186,8 @@ pub fn project_grid_rect_mm(
 
     let mut y0 = area_y0 + f64::from(row_start) * (cell_h + gap_y);
     let row_end_n = row_end.max(1);
-    let mut y1 = area_y0
-        + f64::from(row_end_n) * cell_h
-        + f64::from(row_end_n.saturating_sub(1)) * gap_y;
+    let mut y1 =
+        area_y0 + f64::from(row_end_n) * cell_h + f64::from(row_end_n.saturating_sub(1)) * gap_y;
 
     // Apply bleed expansion on edges explicitly marked for full-bleed.
     let bleed = geom.bleed_mm.max(0.0);
@@ -219,7 +220,10 @@ pub fn project_grid_rect_mm(
 
 /// Solves all image and text slots on `spread_index` into physical millimeter coordinates
 /// and collects any gutter-crossing warnings.
-pub fn solve_spread_layout(project: &ZineProject, spread_index: usize) -> Option<SolvedSpreadLayout> {
+pub fn solve_spread_layout(
+    project: &ZineProject,
+    spread_index: usize,
+) -> Option<SolvedSpreadLayout> {
     let spread = project.spreads.get(spread_index)?;
     let margins = project.effective_margins(spread_index);
     let spread_sz = project.geometry.spread_size();
@@ -568,11 +572,7 @@ impl UserTemplatePreset {
                 .iter()
                 .map(|s| (s.grid, s.bleed_edges))
                 .collect(),
-            text_rects: spread
-                .text_slots
-                .iter()
-                .map(|t| (t.role, t.grid))
-                .collect(),
+            text_rects: spread.text_slots.iter().map(|t| (t.role, t.grid)).collect(),
         }
     }
 }
@@ -738,15 +738,17 @@ fn page_template_specs(
             vec![(GridRect::new(col_off, 0, cols, rows), BleedEdges::ALL)],
             vec![(
                 TextSlotRole::CoverTitle,
-                GridRect::new(col_off + 1, rows.saturating_sub(3), cols.saturating_sub(2), 2),
+                GridRect::new(
+                    col_off + 1,
+                    rows.saturating_sub(3),
+                    cols.saturating_sub(2),
+                    2,
+                ),
                 "Zine Title",
             )],
         ),
         BuiltinTemplate::SingleClassic => (
-            vec![(
-                GridRect::new(col_off, 0, cols, rows),
-                BleedEdges::NONE,
-            )],
+            vec![(GridRect::new(col_off, 0, cols, rows), BleedEdges::NONE)],
             vec![],
         ),
         BuiltinTemplate::SingleFullBleed => (
@@ -790,7 +792,12 @@ fn page_template_specs(
                 vec![
                     (GridRect::new(col_off, 0, main_c, rows), BleedEdges::NONE),
                     (
-                        GridRect::new(col_off + main_c, 2, cols.saturating_sub(main_c), rows.saturating_sub(4)),
+                        GridRect::new(
+                            col_off + main_c,
+                            2,
+                            cols.saturating_sub(main_c),
+                            rows.saturating_sub(4),
+                        ),
                         BleedEdges::NONE,
                     ),
                 ],
@@ -801,7 +808,12 @@ fn page_template_specs(
             vec![],
             vec![(
                 TextSlotRole::Colophon,
-                GridRect::new(col_off + 1, rows.saturating_sub(4), cols.saturating_sub(2), 4),
+                GridRect::new(
+                    col_off + 1,
+                    rows.saturating_sub(4),
+                    cols.saturating_sub(2),
+                    4,
+                ),
                 "Printed on Epson SureColor SC-P900 with LumaZine",
             )],
         ),
@@ -839,8 +851,13 @@ mod tests {
         let m = proj.default_margins;
         assert!((r.x_mm - m.outer_mm).abs() < 1e-6);
         assert!((r.y_mm - m.top_mm).abs() < 1e-6);
-        assert!((r.width_mm - (proj.geometry.spread_size().width_mm - 2.0 * m.outer_mm)).abs() < 1e-6);
-        assert!((r.height_mm - (proj.geometry.trim_size.height_mm - m.top_mm - m.bottom_mm)).abs() < 1e-6);
+        assert!(
+            (r.width_mm - (proj.geometry.spread_size().width_mm - 2.0 * m.outer_mm)).abs() < 1e-6
+        );
+        assert!(
+            (r.height_mm - (proj.geometry.trim_size.height_mm - m.top_mm - m.bottom_mm)).abs()
+                < 1e-6
+        );
 
         // Spread 3: CenterSpreadPanorama extends into bleed
         apply_spread_template(&mut proj, 3, BuiltinTemplate::CenterSpreadPanorama)
@@ -856,43 +873,79 @@ mod tests {
     fn switching_away_from_center_spread_panorama_removes_full_spread_frame() {
         let mut proj = ZineProject::new("Switch Away", ZineGeometry::default(), 12).expect("valid");
         let asset = lumazine_doc::AssetId(99);
-        apply_spread_template(&mut proj, 3, BuiltinTemplate::CenterSpreadPanorama).expect("panorama");
+        apply_spread_template(&mut proj, 3, BuiltinTemplate::CenterSpreadPanorama)
+            .expect("panorama");
         proj.spreads[3].image_slots[0].asset_id = Some(asset);
 
         // Applying a single-page template to Left must remove the full-spread slot and keep the photo
         apply_page_template(&mut proj, 3, PageSide::Left, BuiltinTemplate::SingleClassic)
             .expect("switch to single-classic");
         assert_eq!(proj.spreads[3].image_slots.len(), 1);
-        assert!(!proj.spreads[3].image_slots[0].grid.crosses_gutter(proj.page_grid_cols));
-        assert!(proj.spreads[3].image_slots[0].grid.is_left_page_only(proj.page_grid_cols));
+        assert!(
+            !proj.spreads[3].image_slots[0]
+                .grid
+                .crosses_gutter(proj.page_grid_cols)
+        );
+        assert!(
+            proj.spreads[3].image_slots[0]
+                .grid
+                .is_left_page_only(proj.page_grid_cols)
+        );
         assert_eq!(proj.spreads[3].image_slots[0].asset_id, Some(asset));
     }
 
     #[test]
     fn move_vertical_divider_adjusts_adjacent_slots_atomically() {
         let mut proj = ZineProject::new("Divider", ZineGeometry::default(), 8).expect("valid");
-        apply_page_template(&mut proj, 1, PageSide::Left, BuiltinTemplate::TwoUpHorizontal)
-            .expect("apply");
+        apply_page_template(
+            &mut proj,
+            1,
+            PageSide::Left,
+            BuiltinTemplate::TwoUpHorizontal,
+        )
+        .expect("apply");
         assert_eq!(proj.spreads[1].image_slots.len(), 2);
-        assert_eq!(proj.spreads[1].image_slots[0].grid, GridRect::new(0, 0, 6, 12));
-        assert_eq!(proj.spreads[1].image_slots[1].grid, GridRect::new(6, 0, 6, 12));
+        assert_eq!(
+            proj.spreads[1].image_slots[0].grid,
+            GridRect::new(0, 0, 6, 12)
+        );
+        assert_eq!(
+            proj.spreads[1].image_slots[1].grid,
+            GridRect::new(6, 0, 6, 12)
+        );
 
         let moved = move_vertical_divider(&mut proj, 1, 6, 8).expect("move divider");
         assert_eq!(moved, 2);
-        assert_eq!(proj.spreads[1].image_slots[0].grid, GridRect::new(0, 0, 8, 12));
-        assert_eq!(proj.spreads[1].image_slots[1].grid, GridRect::new(8, 0, 4, 12));
+        assert_eq!(
+            proj.spreads[1].image_slots[0].grid,
+            GridRect::new(0, 0, 8, 12)
+        );
+        assert_eq!(
+            proj.spreads[1].image_slots[1].grid,
+            GridRect::new(8, 0, 4, 12)
+        );
     }
 
     #[test]
     fn switching_template_preserves_assigned_photo() {
         let mut proj = ZineProject::new("Preserve", ZineGeometry::default(), 8).expect("valid");
-        apply_page_template(&mut proj, 1, PageSide::Right, BuiltinTemplate::SingleClassic)
-            .expect("apply");
+        apply_page_template(
+            &mut proj,
+            1,
+            PageSide::Right,
+            BuiltinTemplate::SingleClassic,
+        )
+        .expect("apply");
         let asset = lumazine_doc::AssetId(42);
         proj.spreads[1].image_slots[0].asset_id = Some(asset);
 
-        apply_page_template(&mut proj, 1, PageSide::Right, BuiltinTemplate::SingleWithCaption)
-            .expect("switch template");
+        apply_page_template(
+            &mut proj,
+            1,
+            PageSide::Right,
+            BuiltinTemplate::SingleWithCaption,
+        )
+        .expect("switch template");
         assert_eq!(proj.spreads[1].image_slots[0].asset_id, Some(asset));
         assert_eq!(proj.spreads[1].text_slots.len(), 1);
     }
@@ -907,7 +960,14 @@ mod tests {
             bottom_mm: 16.0,
             cell_gap_mm: 4.0,
         };
-        let first = project_grid_rect_mm(GridRect::new(0, 0, 1, 1), BleedEdges::NONE, &geom, margins, 12, 12);
+        let first = project_grid_rect_mm(
+            GridRect::new(0, 0, 1, 1),
+            BleedEdges::NONE,
+            &geom,
+            margins,
+            12,
+            12,
+        );
         for c in 0..24u8 {
             for r in 0..12u8 {
                 let cell = project_grid_rect_mm(

@@ -198,11 +198,7 @@ impl ZineGeometry {
     }
 
     /// Evaluates whether the booklet fits on the physical sheet and whether crop/fold marks have room.
-    pub fn evaluate_sheet_fit(
-        &self,
-        mark_offset_mm: f64,
-        mark_length_mm: f64,
-    ) -> SheetFitReport {
+    pub fn evaluate_sheet_fit(&self, mark_offset_mm: f64, mark_length_mm: f64) -> SheetFitReport {
         let spread = self.spread_size();
         let diff_w = self.sheet_size.width_mm - spread.width_mm;
         let diff_h = self.sheet_size.height_mm - spread.height_mm;
@@ -220,10 +216,14 @@ impl ZineGeometry {
         // We check against printable area with a small tolerance so 8.5mm (3mm printer + 2mm gap + 3.5..5mm mark)
         // or exact fit works predictably.
         let crop_marks_fit = fits_on_sheet
-            && free_margin_x_mm + 1e-6 >= (mark_offset_mm + mark_length_mm).max(self.printer_margin_mm)
-            && free_margin_y_mm + 1e-6 >= (mark_offset_mm + mark_length_mm).max(self.printer_margin_mm)
-            && free_margin_x_mm + 1e-6 >= needed_for_mark.min(mark_offset_mm + mark_length_mm + 1.0)
-            && free_margin_y_mm + 1e-6 >= needed_for_mark.min(mark_offset_mm + mark_length_mm + 1.0);
+            && free_margin_x_mm + 1e-6
+                >= (mark_offset_mm + mark_length_mm).max(self.printer_margin_mm)
+            && free_margin_y_mm + 1e-6
+                >= (mark_offset_mm + mark_length_mm).max(self.printer_margin_mm)
+            && free_margin_x_mm + 1e-6
+                >= needed_for_mark.min(mark_offset_mm + mark_length_mm + 1.0)
+            && free_margin_y_mm + 1e-6
+                >= needed_for_mark.min(mark_offset_mm + mark_length_mm + 1.0);
 
         // Fold marks only sit at top/bottom center (outside trim_h, or tiny 3mm tick inside top/bottom margin).
         let fold_marks_fit = fits_on_sheet
@@ -788,7 +788,9 @@ impl ZineProject {
     /// Removes the last 4 inner pages (2 spreads) if `page_count >= 8`, preserving the cover spread.
     pub fn remove_four_pages(&mut self) -> Result<(), DocError> {
         if self.page_count < 8 {
-            return Err(DocError::InvalidPageCount(self.page_count.saturating_sub(4)));
+            return Err(DocError::InvalidPageCount(
+                self.page_count.saturating_sub(4),
+            ));
         }
         self.spreads.pop();
         self.spreads.pop();
@@ -828,8 +830,7 @@ impl ZineProject {
 
     /// Saves the project to a `.lumazine` JSON file.
     pub fn save_to_file(&self, path: impl AsRef<Path>) -> Result<(), DocError> {
-        let json =
-            serde_json::to_string_pretty(self).map_err(|e| DocError::Json(e.to_string()))?;
+        let json = serde_json::to_string_pretty(self).map_err(|e| DocError::Json(e.to_string()))?;
         let p = path.as_ref();
         std::fs::write(p, json).map_err(|e| DocError::Io {
             path: p.display().to_string(),

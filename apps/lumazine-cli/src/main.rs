@@ -146,8 +146,8 @@ fn run() -> Result<(), String> {
         } => {
             let sheet_size = parse_size_spec(&sheet)?;
             let trim_size = parse_size_spec(&trim)?;
-            let geom = ZineGeometry::new(sheet_size, trim_size, bleed, 3.0)
-                .map_err(|e| e.to_string())?;
+            let geom =
+                ZineGeometry::new(sheet_size, trim_size, bleed, 3.0).map_err(|e| e.to_string())?;
             let proj = ZineProject::new(title, geom, pages).map_err(|e| e.to_string())?;
             let mut session = ZineSession::new(proj);
 
@@ -200,7 +200,12 @@ fn run() -> Result<(), String> {
             let session = ZineSession::open_file(&file).map_err(|e| e.to_string())?;
             let p = &session.project;
             let fit = p.sheet_fit_report();
-            println!("Project: '{}' ({} pages, {} sheets)", p.title, p.page_count, p.page_count / 4);
+            println!(
+                "Project: '{}' ({} pages, {} sheets)",
+                p.title,
+                p.page_count,
+                p.page_count / 4
+            );
             println!(
                 "Geometry: sheet {:.1}x{:.1} mm | trim {:.1}x{:.1} mm (spread {:.1}x{:.1} mm) | bleed {:.1} mm",
                 p.geometry.sheet_size.width_mm,
@@ -236,8 +241,13 @@ fn run() -> Result<(), String> {
         }
         Commands::Impose { file } => {
             let session = ZineSession::open_file(&file).map_err(|e| e.to_string())?;
-            let sheets = impose_saddle_stitch(session.project.page_count).map_err(|e| e.to_string())?;
-            println!("Saddle-Stitch Imposition ({} pages -> {} sheets):", session.project.page_count, sheets.len());
+            let sheets =
+                impose_saddle_stitch(session.project.page_count).map_err(|e| e.to_string())?;
+            println!(
+                "Saddle-Stitch Imposition ({} pages -> {} sheets):",
+                session.project.page_count,
+                sheets.len()
+            );
             for s in &sheets {
                 let tag = if s.is_cover_sheet { "COVER" } else { "INNER" };
                 println!(

@@ -27,7 +27,9 @@ use thiserror::Error;
 pub enum ImposeError {
     #[error("page count {0} must be at least 4 and divisible by 4")]
     InvalidPageCount(usize),
-    #[error("booklet spread ({spread_w:.1}x{spread_h:.1} mm) exceeds sheet ({sheet_w:.1}x{sheet_h:.1} mm)")]
+    #[error(
+        "booklet spread ({spread_w:.1}x{spread_h:.1} mm) exceeds sheet ({sheet_w:.1}x{sheet_h:.1} mm)"
+    )]
     SpreadExceedsSheet {
         spread_w: f64,
         spread_h: f64,
@@ -453,7 +455,10 @@ mod tests {
         assert!((front.spine_x_mm - 148.5).abs() < 1e-6);
 
         // Spine hard-clipping: left clip ends exactly at spine_x, right clip starts at spine_x
-        assert!(((front.left_clip_mm.x_mm + front.left_clip_mm.width_mm) - front.spine_x_mm).abs() < 1e-6);
+        assert!(
+            ((front.left_clip_mm.x_mm + front.left_clip_mm.width_mm) - front.spine_x_mm).abs()
+                < 1e-6
+        );
         assert!((front.right_clip_mm.x_mm - front.spine_x_mm).abs() < 1e-6);
 
         // Back side shifts by duplex_offset_mm
@@ -477,7 +482,21 @@ mod tests {
         assert_eq!(passes[3].kind, PrintPassKind::InnerBacks);
 
         // Sheets 1, 2, 3 on front; reversed 3, 2, 1 on back
-        assert_eq!(passes[2].sheet_sides.iter().map(|s| s.sheet_index).collect::<Vec<_>>(), vec![1, 2, 3]);
-        assert_eq!(passes[3].sheet_sides.iter().map(|s| s.sheet_index).collect::<Vec<_>>(), vec![3, 2, 1]);
+        assert_eq!(
+            passes[2]
+                .sheet_sides
+                .iter()
+                .map(|s| s.sheet_index)
+                .collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+        assert_eq!(
+            passes[3]
+                .sheet_sides
+                .iter()
+                .map(|s| s.sheet_index)
+                .collect::<Vec<_>>(),
+            vec![3, 2, 1]
+        );
     }
 }
