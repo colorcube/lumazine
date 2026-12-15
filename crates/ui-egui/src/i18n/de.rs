@@ -155,22 +155,6 @@ pub(crate) static DE: &[(&str, &str)] = &[
     ("⬛ Fill area (default)", "⬛ Fläche ausfüllen (Standard)"),
     ("⬛ Fill area", "⬛ Fläche ausfüllen"),
     ("✕ Remove image from slot", "✕ Bild aus Rahmen entfernen"),
-    (
-        "Fit image (entire image visible in slot)",
-        "Bild einpassen (gesamtes Bild im Rahmen sichtbar)",
-    ),
-    (
-        "Fill area (fill the slot completely)",
-        "Fläche ausfüllen (Rahmen vollständig ausfüllen)",
-    ),
-    ("Rotate 90° left (-90°)", "90° nach links drehen (-90°)"),
-    ("Rotate 90° right (+90°)", "90° nach rechts drehen (+90°)"),
-    ("Flip horizontally", "Horizontal spiegeln"),
-    ("Flip vertically", "Vertikal spiegeln"),
-    (
-        "Remove image from this slot (stays in the pool)",
-        "Bild aus diesem Rahmen entfernen (bleibt im Bilderpool)",
-    ),
     ("Exceeds sheet", "Zu groß für Bogen"),
     (
         "★ Center Spread — Gutter-crossing layouts allowed",

@@ -31,13 +31,14 @@ use lumaprint_geom::{
 };
 use lumaprint_i18n::{Language, set_language};
 use lumaprint_ui_kit::{
-    CanvasActionIcon, DockGeometry, DockInfo, DockLayout, DockOutput, DockPanel, DockSide,
-    FilmstripPosition, PAGE_CARD_SPACING, PageCard, PageListPosition, PoolAction, PoolConfig,
-    PoolEntry, ResizeHandle, SELECTION_COLOR, SELECTION_HANDLE_FILL, add_length_drag,
-    add_length_slider, bottom_dock, build_thumbnail_color_image, canvas_action_icon, card_frame,
-    dock_section, draw_dashed_line, draw_dashed_rect, draw_frame_guide, draw_resize_handles,
-    draw_selection_frame, draw_sheet_rulers, fmt_mm, hit_test_resize_handles, image_pool,
-    left_dock, locale_slider, page_card_size, paint_add_card, paint_page_card, right_dock_header,
+    DockGeometry, DockInfo, DockLayout, DockOutput, DockPanel, DockSide, FilmstripPosition,
+    IMAGE_ACTION_STRIP_HEIGHT, ImageAction, ImageActionState, PAGE_CARD_SPACING, PageCard,
+    PageListPosition, PoolAction, PoolConfig, PoolEntry, ResizeHandle, SELECTION_COLOR,
+    SELECTION_HANDLE_FILL, add_length_drag, add_length_slider, bottom_dock,
+    build_thumbnail_color_image, card_frame, dock_section, draw_dashed_line, draw_dashed_rect,
+    draw_frame_guide, draw_resize_handles, draw_selection_frame, draw_sheet_rulers, fmt_mm,
+    hit_test_resize_handles, image_action_strip, image_action_strip_frame, image_pool, left_dock,
+    locale_slider, page_card_size, paint_add_card, paint_page_card, right_dock_header,
     rulers_toggle, slot_guides_toggle, sync_wayland_display_space, undo_redo_button,
 };
 pub use lumaprint_ui_kit::{
@@ -1957,11 +1958,19 @@ impl LumaZineApp {
                 // Bottom dock inside the canvas area (sheet list and/or pool below the sheet)
                 self.draw_bottom_dock_panel(ctx, Some(ui));
                 self.last_canvas_area = ui.max_rect();
+                if self.canvas_mode == CanvasMode::SpreadEditor {
+                    // Image action strip, set off from the canvas like in LumaPrint
+                    egui::TopBottomPanel::top("canvas_top_icon_action_strip")
+                        .resizable(false)
+                        .exact_height(IMAGE_ACTION_STRIP_HEIGHT)
+                        .show_separator_line(false)
+                        .frame(image_action_strip_frame())
+                        .show_inside(ui, |ui| self.draw_canvas_top_action_strip(ui));
+                }
                 egui::Frame::NONE.inner_margin(8.0).show(ui, |ui| {
                 match self.canvas_mode {
-                    CanvasMode::SpreadEditor => {
-                        self.draw_canvas_top_action_strip(ui);
-                    }
+                    // Image action strip: drawn above the margin, see above.
+                    CanvasMode::SpreadEditor => {}
                     CanvasMode::ImposedSheetPreview => {
                         let sheets = impose_saddle_stitch(self.session.project.page_count)
                             .unwrap_or_default();
@@ -3001,145 +3010,59 @@ impl LumaZineApp {
         let enabled = active_slot.as_ref().is_some_and(|s| s.asset_id.is_some());
 
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-
-            let is_fit = active_slot.as_ref().is_some_and(|s| {
-                s.asset_id.is_some() && s.fit == ImageFit::Fit && (s.zoom - 1.0).abs() < 0.01
-            });
-            let is_fill = active_slot.as_ref().is_some_and(|s| {
-                s.asset_id.is_some() && s.fit == ImageFit::Fill && (s.zoom - 1.0).abs() < 0.01
-            });
-            let is_flip_h = active_slot.as_ref().is_some_and(|s| s.flip_horizontal);
-            let is_flip_v = active_slot.as_ref().is_some_and(|s| s.flip_vertical);
-
-            if canvas_action_icon(ui, &t, CanvasActionIcon::FitSlot, enabled, is_fit)
-                .on_hover_text(tr!("Fit image (entire image visible in slot)"))
-                .clicked()
-            {
-                if let Some(s) = active_slot.as_ref() {
-                    self.run_cmd(ZineCommand::UpdateSlotCrop {
-                        spread_index: self.active_spread,
+            let state = ImageActionState {
+                enabled,
+                fit: active_slot.as_ref().is_some_and(|s| {
+                    s.asset_id.is_some() && s.fit == ImageFit::Fit && (s.zoom - 1.0).abs() < 0.01
+                }),
+                fill: active_slot.as_ref().is_some_and(|s| {
+                    s.asset_id.is_some() && s.fit == ImageFit::Fill && (s.zoom - 1.0).abs() < 0.01
+                }),
+                flip_horizontal: active_slot.as_ref().is_some_and(|s| s.flip_horizontal),
+                flip_vertical: active_slot.as_ref().is_some_and(|s| s.flip_vertical),
+                // Framing is done in the frame (Fill + zoom/pan), no separate crop.
+                crop: false,
+            };
+            let action = image_action_strip(ui, &t, state);
+            if let (Some(action), Some(s)) = (action, active_slot.as_ref()) {
+                let spread_index = self.active_spread;
+                let crop =
+                    |fit, pan_x, pan_y, zoom, rot, flip_h, flip_v| ZineCommand::UpdateSlotCrop {
+                        spread_index,
                         slot_id: s.id,
-                        fit: ImageFit::Fit,
-                        pan_x: 0.0,
-                        pan_y: 0.0,
-                        zoom: 1.0,
-                        rotation_quarter_turns: s.rotation_quarter_turns,
-                        flip_horizontal: s.flip_horizontal,
-                        flip_vertical: s.flip_vertical,
-                    });
-                }
-            }
-
-            if canvas_action_icon(ui, &t, CanvasActionIcon::FillSlot, enabled, is_fill)
-                .on_hover_text(tr!("Fill area (fill the slot completely)"))
-                .clicked()
-            {
-                if let Some(s) = active_slot.as_ref() {
-                    self.run_cmd(ZineCommand::UpdateSlotCrop {
-                        spread_index: self.active_spread,
-                        slot_id: s.id,
-                        fit: ImageFit::Fill,
-                        pan_x: 0.0,
-                        pan_y: 0.0,
-                        zoom: 1.0,
-                        rotation_quarter_turns: s.rotation_quarter_turns,
-                        flip_horizontal: s.flip_horizontal,
-                        flip_vertical: s.flip_vertical,
-                    });
-                }
-            }
-
-            ui.separator();
-
-            if canvas_action_icon(ui, &t, CanvasActionIcon::RotateLeft, enabled, false)
-                .on_hover_text(tr!("Rotate 90° left (-90°)"))
-                .clicked()
-            {
-                if let Some(s) = active_slot.as_ref() {
-                    self.run_cmd(ZineCommand::UpdateSlotCrop {
-                        spread_index: self.active_spread,
-                        slot_id: s.id,
-                        fit: s.fit,
-                        pan_x: s.pan_x,
-                        pan_y: s.pan_y,
-                        zoom: s.zoom,
-                        rotation_quarter_turns: (s.rotation_quarter_turns + 3) % 4,
-                        flip_horizontal: s.flip_horizontal,
-                        flip_vertical: s.flip_vertical,
-                    });
-                }
-            }
-
-            if canvas_action_icon(ui, &t, CanvasActionIcon::RotateRight, enabled, false)
-                .on_hover_text(tr!("Rotate 90° right (+90°)"))
-                .clicked()
-            {
-                if let Some(s) = active_slot.as_ref() {
-                    self.run_cmd(ZineCommand::UpdateSlotCrop {
-                        spread_index: self.active_spread,
-                        slot_id: s.id,
-                        fit: s.fit,
-                        pan_x: s.pan_x,
-                        pan_y: s.pan_y,
-                        zoom: s.zoom,
-                        rotation_quarter_turns: (s.rotation_quarter_turns + 1) % 4,
-                        flip_horizontal: s.flip_horizontal,
-                        flip_vertical: s.flip_vertical,
-                    });
-                }
-            }
-
-            if canvas_action_icon(ui, &t, CanvasActionIcon::FlipHorizontal, enabled, is_flip_h)
-                .on_hover_text(tr!("Flip horizontally"))
-                .clicked()
-            {
-                if let Some(s) = active_slot.as_ref() {
-                    self.run_cmd(ZineCommand::UpdateSlotCrop {
-                        spread_index: self.active_spread,
-                        slot_id: s.id,
-                        fit: s.fit,
-                        pan_x: s.pan_x,
-                        pan_y: s.pan_y,
-                        zoom: s.zoom,
-                        rotation_quarter_turns: s.rotation_quarter_turns,
-                        flip_horizontal: !s.flip_horizontal,
-                        flip_vertical: s.flip_vertical,
-                    });
-                }
-            }
-
-            if canvas_action_icon(ui, &t, CanvasActionIcon::FlipVertical, enabled, is_flip_v)
-                .on_hover_text(tr!("Flip vertically"))
-                .clicked()
-            {
-                if let Some(s) = active_slot.as_ref() {
-                    self.run_cmd(ZineCommand::UpdateSlotCrop {
-                        spread_index: self.active_spread,
-                        slot_id: s.id,
-                        fit: s.fit,
-                        pan_x: s.pan_x,
-                        pan_y: s.pan_y,
-                        zoom: s.zoom,
-                        rotation_quarter_turns: s.rotation_quarter_turns,
-                        flip_horizontal: s.flip_horizontal,
-                        flip_vertical: !s.flip_vertical,
-                    });
-                }
-            }
-
-            ui.separator();
-
-            if canvas_action_icon(ui, &t, CanvasActionIcon::RemoveFromSlot, enabled, false)
-                .on_hover_text(tr!("Remove image from this slot (stays in the pool)"))
-                .clicked()
-            {
-                if let Some(s) = active_slot.as_ref() {
-                    self.run_cmd(ZineCommand::AssignPhoto {
-                        spread_index: self.active_spread,
+                        fit,
+                        pan_x,
+                        pan_y,
+                        zoom,
+                        rotation_quarter_turns: rot,
+                        flip_horizontal: flip_h,
+                        flip_vertical: flip_v,
+                    };
+                let (rot, fh, fv) = (s.rotation_quarter_turns, s.flip_horizontal, s.flip_vertical);
+                let cmd = match action {
+                    ImageAction::Fit => Some(crop(ImageFit::Fit, 0.0, 0.0, 1.0, rot, fh, fv)),
+                    ImageAction::Fill => Some(crop(ImageFit::Fill, 0.0, 0.0, 1.0, rot, fh, fv)),
+                    ImageAction::RotateLeft => {
+                        Some(crop(s.fit, s.pan_x, s.pan_y, s.zoom, (rot + 3) % 4, fh, fv))
+                    }
+                    ImageAction::RotateRight => {
+                        Some(crop(s.fit, s.pan_x, s.pan_y, s.zoom, (rot + 1) % 4, fh, fv))
+                    }
+                    ImageAction::FlipHorizontal => {
+                        Some(crop(s.fit, s.pan_x, s.pan_y, s.zoom, rot, !fh, fv))
+                    }
+                    ImageAction::FlipVertical => {
+                        Some(crop(s.fit, s.pan_x, s.pan_y, s.zoom, rot, fh, !fv))
+                    }
+                    ImageAction::Crop => None,
+                    ImageAction::RemoveFromFrame => Some(ZineCommand::AssignPhoto {
+                        spread_index,
                         slot_id: s.id,
                         asset_id: None,
-                    });
+                    }),
+                };
+                if let Some(cmd) = cmd {
+                    self.run_cmd(cmd);
                 }
             }
 
