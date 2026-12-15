@@ -1,0 +1,22 @@
+[package]
+name = "lumazine-render"
+description = "L3 multithreaded 16-bit spread and imposed sheet renderer for LumaZine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lumaprint-geom = { workspace = true }
+lumaprint-color = { workspace = true }
+lumaprint-cms = { workspace = true }
+lumazine-doc = { workspace = true }
+lumazine-grid = { workspace = true }
+lumazine-impose = { workspace = true }
+ab_glyph = { workspace = true }
+fontdb = { workspace = true }
+rayon = { workspace = true }
+thiserror = { workspace = true }

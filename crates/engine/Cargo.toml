@@ -1,0 +1,23 @@
+[package]
+name = "lumazine-engine"
+description = "L5 session state, undo/redo command registry, and CUPS print-pass orchestration for LumaZine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lumaprint-geom = { workspace = true }
+lumaprint-color = { workspace = true }
+lumaprint-cms = { workspace = true }
+lumaprint-codecs = { workspace = true }
+lumaprint-cups = { workspace = true }
+lumazine-doc = { workspace = true }
+lumazine-grid = { workspace = true }
+lumazine-impose = { workspace = true }
+lumazine-render = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }

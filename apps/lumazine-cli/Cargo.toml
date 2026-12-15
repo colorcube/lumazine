@@ -1,0 +1,18 @@
+[package]
+name = "lumazine-cli"
+description = "Headless CLI for LumaZine: project creation, validation, saddle-stitch imposition, 16-bit sheet rendering, and CUPS printing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lumaprint-geom = { workspace = true }
+lumazine-doc = { workspace = true }
+lumazine-grid = { workspace = true }
+lumazine-impose = { workspace = true }
+lumazine-engine = { workspace = true }
+clap = { workspace = true }

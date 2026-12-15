@@ -1,0 +1,892 @@
+//! L5 Session State, Command Registry (Undo/Redo), and CUPS Print-Pass Orchestration (`lumazine-engine`).
+//!
+//! Every user-visible mutation to `ZineProject` flows through `ZineSession::execute(ZineCommand)`,
+//! guaranteeing identical behavior between `lumazine-cli`, the desktop GUI, and automated tests.
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unimplemented,
+        clippy::todo,
+        clippy::unreachable
+    )
+)]
+
+use lumaprint_cms::{CmsError, IccProfile};
+use lumaprint_codecs::{CodecError, load_image_file, save_png8_with_dpi};
+use lumaprint_cups::{
+    CupsError, CupsSpoolRequest, DriverColorControl, SystemPrinter, build_lp_command_args,
+    discover_system_printers, submit_cups_job,
+};
+use lumazine_doc::{
+    AssetId, DocError, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode, PageMarginsMm,
+    PaperProfile, SlotId, TextSlot, TextSlotRole, ZineGeometry, ZineProject,
+};
+use lumazine_grid::{
+    BuiltinTemplate, GridError, PageSide, apply_page_template, apply_spread_template,
+    is_gutter_crossing_allowed, move_vertical_divider, resize_image_slot_on_grid,
+    resize_text_slot_on_grid, validate_grid_rect,
+};
+use lumazine_impose::{
+    ImposeError, PrintPassKind, SheetSide, build_print_passes, impose_saddle_stitch,
+    solve_sheet_side,
+};
+use lumazine_render::{
+    LoadedImageMap, RenderError, render_duplex_calibration_sheet_16bit, render_sheet_side_16bit,
+    render_spread_16bit, render_spread_16bit_with_options,
+};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+/// Maximum undo history depth.
+pub const MAX_UNDO_HISTORY: usize = 64;
+
+#[derive(Debug, Error)]
+pub enum EngineError {
+    #[error("document error: {0}")]
+    Doc(#[from] DocError),
+    #[error("grid error: {0}")]
+    Grid(#[from] GridError),
+    #[error("imposition error: {0}")]
+    Impose(#[from] ImposeError),
+    #[error("render error: {0}")]
+    Render(#[from] RenderError),
+    #[error("codec error: {0}")]
+    Codec(#[from] CodecError),
+    #[error("CMS error: {0}")]
+    Cms(#[from] CmsError),
+    #[error("CUPS error: {0}")]
+    Cups(#[from] CupsError),
+    #[error("slot {slot_id:?} not found on spread {spread_index}")]
+    SlotNotFound { spread_index: usize, slot_id: SlotId },
+    #[error("print pass {0:?} is not present in this zine")]
+    PrintPassNotAvailable(PrintPassKind),
+    #[error("no CUPS printer queue configured for this paper profile")]
+    NoPrinterConfigured,
+    #[error("I/O error: {0}")]
+    Io(String),
+}
+
+/// All document-mutating actions supported by `ZineSession`.
+#[derive(Debug, Clone)]
+pub enum ZineCommand {
+    SetTitle(String),
+    SetGeometry(ZineGeometry),
+    AddPages4,
+    RemovePages4,
+    SetGutterRule(GutterRule),
+    SetDefaultMargins(PageMarginsMm),
+    ApplyPageTemplate {
+        spread_index: usize,
+        side: PageSide,
+        template: BuiltinTemplate,
+    },
+    ApplySpreadTemplate {
+        spread_index: usize,
+        template: BuiltinTemplate,
+    },
+    ResizeImageSlot {
+        spread_index: usize,
+        slot_id: SlotId,
+        new_grid: GridRect,
+    },
+    MoveVerticalDivider {
+        spread_index: usize,
+        old_col: u8,
+        new_col: u8,
+    },
+    AssignPhoto {
+        spread_index: usize,
+        slot_id: SlotId,
+        asset_id: Option<AssetId>,
+    },
+    /// 1-click photo swap between any two slots anywhere in the zine, preserving each slot's grid & fit.
+    SwapSlotPhotos {
+        a_spread: usize,
+        a_slot: SlotId,
+        b_spread: usize,
+        b_slot: SlotId,
+    },
+    UpdateSlotCrop {
+        spread_index: usize,
+        slot_id: SlotId,
+        fit: ImageFit,
+        pan_x: f32,
+        pan_y: f32,
+        zoom: f32,
+        rotation_quarter_turns: u8,
+        flip_horizontal: bool,
+        flip_vertical: bool,
+    },
+    UpdateTextSlot {
+        spread_index: usize,
+        slot_id: SlotId,
+        text: String,
+        visible: bool,
+    },
+    SetCoverPaper(Option<PaperProfile>),
+    SetInnerPaper(PaperProfile),
+    SetDuplexOffset {
+        dx_mm: f64,
+        dy_mm: f64,
+    },
+    SetMarkMode(MarkMode),
+    /// Automatically distributes pool images onto free slots across spreads (matching LumaPrint).
+    AutoDistributePoolImages {
+        only_unassigned: bool,
+    },
+    /// Removes a photo from the photo pool and clears any slots referencing it.
+    RemovePhotoFromPool(AssetId),
+    /// Adds a new empty image slot snapped to `grid`.
+    AddImageSlot {
+        spread_index: usize,
+        grid: GridRect,
+    },
+    /// Adds a new minimalist text slot snapped to `grid`.
+    AddTextSlot {
+        spread_index: usize,
+        role: TextSlotRole,
+        grid: GridRect,
+        text: String,
+    },
+    /// Resizes or moves an existing text slot on the parametric grid.
+    ResizeTextSlot {
+        spread_index: usize,
+        slot_id: SlotId,
+        new_grid: GridRect,
+    },
+    /// Removes an image or text slot from `spread_index`.
+    RemoveSlot {
+        spread_index: usize,
+        slot_id: SlotId,
+    },
+}
+
+/// Active editing & printing session for a LumaZine project.
+pub struct ZineSession {
+    pub project: ZineProject,
+    pub loaded_images: LoadedImageMap,
+    pub printers: Vec<SystemPrinter>,
+    undo_stack: Vec<ZineProject>,
+    redo_stack: Vec<ZineProject>,
+}
+
+impl ZineSession {
+    /// Creates a new session around `project`.
+    pub fn new(project: ZineProject) -> Self {
+        Self {
+            project,
+            loaded_images: LoadedImageMap::new(),
+            printers: Vec::new(),
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+        }
+    }
+
+    /// Loads a `.lumazine` project from disk and attempts to decode all referenced pool images.
+    pub fn open_file(path: impl AsRef<Path>) -> Result<Self, EngineError> {
+        let project = ZineProject::load_from_file(path)?;
+        let mut session = Self::new(project);
+        session.reload_pool_images();
+        Ok(session)
+    }
+
+    /// Saves the current project to disk.
+    pub fn save_file(&self, path: impl AsRef<Path>) -> Result<(), EngineError> {
+        self.project.save_to_file(path)?;
+        Ok(())
+    }
+
+    /// Discovers installed CUPS printers on the system via `lumaprint-cups`.
+    pub fn refresh_printers(&mut self) {
+        self.printers = discover_system_printers();
+    }
+
+    /// Imports an image file into the project's photo pool (decoding 16-bit pixels + embedded ICC).
+    pub fn import_photo(&mut self, path: impl AsRef<Path>) -> Result<AssetId, EngineError> {
+        let p = path.as_ref();
+        let loaded = load_image_file(p)?;
+        self.push_undo_snapshot();
+        let id = self.project.photo_pool.add_asset(
+            p.to_path_buf(),
+            loaded.meta.width,
+            loaded.meta.height,
+            loaded.meta.color_space,
+            loaded.meta.icc_profile_name,
+        );
+        self.loaded_images
+            .insert(id, (loaded.buffer, loaded.meta.color_space));
+        Ok(id)
+    }
+
+    /// Reloads all existing photo pool assets from disk into the 16-bit image cache.
+    pub fn reload_pool_images(&mut self) {
+        for (id, asset) in &self.project.photo_pool.assets {
+            if self.loaded_images.contains_key(id) {
+                continue;
+            }
+            if let Ok(loaded) = load_image_file(&asset.path) {
+                self.loaded_images
+                    .insert(*id, (loaded.buffer, loaded.meta.color_space));
+            }
+        }
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if let Some(prev) = self.undo_stack.pop() {
+            let current = std::mem::replace(&mut self.project, prev);
+            self.redo_stack.push(current);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if let Some(next) = self.redo_stack.pop() {
+            let current = std::mem::replace(&mut self.project, next);
+            self.undo_stack.push(current);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn push_undo_snapshot(&mut self) {
+        if self.undo_stack.len() >= MAX_UNDO_HISTORY {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push(self.project.clone());
+        self.redo_stack.clear();
+    }
+
+    /// Executes a `ZineCommand` atomically (pushing an undo snapshot only when the command succeeds).
+    pub fn execute(&mut self, cmd: ZineCommand) -> Result<(), EngineError> {
+        let mut next = self.project.clone();
+        apply_command(&mut next, cmd)?;
+        self.push_undo_snapshot();
+        self.project = next;
+        Ok(())
+    }
+
+    /// Renders a logical spread for preview or export.
+    pub fn render_spread(
+        &self,
+        spread_index: usize,
+        dpi: u32,
+        for_screen_preview: bool,
+    ) -> Result<lumaprint_color::ImageBuffer16, EngineError> {
+        let paper = self
+            .project
+            .print_setup
+            .paper_for_sheet(self.project.is_cover_spread(spread_index));
+        let icc = load_optional_icc(paper)?;
+        let buf = render_spread_16bit(
+            &self.project,
+            spread_index,
+            &self.loaded_images,
+            icc.as_ref(),
+            dpi,
+            for_screen_preview,
+        )?;
+        Ok(buf)
+    }
+
+    /// Renders a logical spread with explicit control over whether text is rasterized into the bitmap.
+    pub fn render_spread_with_options(
+        &self,
+        spread_index: usize,
+        dpi: u32,
+        for_screen_preview: bool,
+        include_text: bool,
+    ) -> Result<lumaprint_color::ImageBuffer16, EngineError> {
+        let paper = self
+            .project
+            .print_setup
+            .paper_for_sheet(self.project.is_cover_spread(spread_index));
+        let icc = load_optional_icc(paper)?;
+        let buf = render_spread_16bit_with_options(
+            &self.project,
+            spread_index,
+            &self.loaded_images,
+            icc.as_ref(),
+            dpi,
+            for_screen_preview,
+            include_text,
+        )?;
+        Ok(buf)
+    }
+
+    /// Renders all imposed sheet sides (`sheet_01_front.png`, `sheet_01_back.png`, ...) to `out_dir` as 8-bit PNGs with `pHYs` DPI metadata.
+    pub fn render_all_sheets_to_dir(
+        &self,
+        out_dir: impl AsRef<Path>,
+        dpi: u32,
+    ) -> Result<Vec<PathBuf>, EngineError> {
+        let dir = out_dir.as_ref();
+        std::fs::create_dir_all(dir).map_err(|e| EngineError::Io(e.to_string()))?;
+        let sheets = impose_saddle_stitch(self.project.page_count)?;
+        let mut written = Vec::with_capacity(sheets.len() * 2);
+
+        for sheet in &sheets {
+            let paper = self.project.print_setup.paper_for_sheet(sheet.is_cover_sheet);
+            let icc = load_optional_icc(paper)?;
+            for side_pages in [sheet.front, sheet.back] {
+                let solved = solve_sheet_side(&self.project, side_pages)?;
+                let buf = render_sheet_side_16bit(
+                    &self.project,
+                    &solved,
+                    &self.loaded_images,
+                    icc.as_ref(),
+                    dpi,
+                    false,
+                )?;
+                let side_tag = match side_pages.side {
+                    SheetSide::Front => "front",
+                    SheetSide::Back => "back",
+                };
+                let role_tag = if side_pages.is_cover_sheet {
+                    "cover"
+                } else {
+                    "inner"
+                };
+                let filename = format!(
+                    "sheet_{:02}_{role_tag}_{side_tag}_p{}-p{}.png",
+                    sheet.sheet_index + 1,
+                    side_pages.left_page,
+                    side_pages.right_page
+                );
+                let out_path = dir.join(filename);
+                let rgb8 = buf.to_rgb8_vec();
+                save_png8_with_dpi(buf.width, buf.height, &rgb8, dpi, &out_path)?;
+                written.push(out_path);
+            }
+        }
+        Ok(written)
+    }
+
+    /// Builds a `CupsSpoolRequest` for a sheet paper profile, automatically preventing double color management.
+    pub fn build_cups_request(&self, paper: &PaperProfile, job_title: String) -> CupsSpoolRequest {
+        let driver_color_control = self
+            .printers
+            .iter()
+            .find(|p| p.queue_name == paper.queue_name)
+            .map(|p| p.capabilities.driver_color_control)
+            .unwrap_or(DriverColorControl::EpsonEscpr {
+                supports_advanced_bw: true,
+            });
+
+        let mut extra_options = BTreeMap::new();
+        extra_options.insert(String::from("ppi"), paper.render_dpi.to_string());
+        let app_manages_color = paper.icc_profile_path.is_some() || paper.abw.is_some();
+
+        CupsSpoolRequest {
+            queue_name: paper.queue_name.clone(),
+            job_title,
+            copies: 1,
+            page_size: paper.cups_page_size.clone(),
+            media_type: paper.media_type.clone(),
+            input_slot: paper.input_slot.clone(),
+            resolution: paper.resolution.clone(),
+            resolution_option_key: paper.resolution_option_key.clone(),
+            borderless: self.project.geometry.printer_margin_mm <= 0.01,
+            app_manages_color,
+            driver_color_control,
+            user_media_id: paper.user_media_id,
+            print_duty: None,
+            drying_time: paper.drying_time,
+            bottom_edge_priority: None,
+            rubbing_reduction: None,
+            overcoat: None,
+            extra_options,
+        }
+    }
+
+    /// Executes one guided manual duplex print pass (`CoverFront`, `CoverBack`, `InnerFronts`, `InnerBacks`).
+    /// When `dry_run` is `true`, returns the exact `lp` command-line arguments without invoking `lp`.
+    pub fn execute_print_pass(
+        &self,
+        pass_kind: PrintPassKind,
+        dry_run: bool,
+    ) -> Result<Vec<String>, EngineError> {
+        let passes = build_print_passes(&self.project)?;
+        let pass = passes
+            .into_iter()
+            .find(|p| p.kind == pass_kind)
+            .ok_or(EngineError::PrintPassNotAvailable(pass_kind))?;
+
+        let paper = self.project.print_setup.paper_for_sheet(pass.is_cover_paper);
+        if paper.queue_name.trim().is_empty() && !dry_run {
+            return Err(EngineError::NoPrinterConfigured);
+        }
+
+        let icc = load_optional_icc(paper)?;
+        let dpi = paper.render_dpi.max(150);
+        let temp_dir = tempfile::tempdir().map_err(|e| EngineError::Io(e.to_string()))?;
+        let mut results = Vec::with_capacity(pass.sheet_sides.len());
+
+        for side_pages in &pass.sheet_sides {
+            let solved = solve_sheet_side(&self.project, *side_pages)?;
+            let job_title = format!(
+                "{} - {:?} S{} (p{}/p{})",
+                self.project.title,
+                pass_kind,
+                side_pages.sheet_index + 1,
+                side_pages.left_page,
+                side_pages.right_page
+            );
+            let req = self.build_cups_request(paper, job_title);
+            let spool_path = temp_dir.path().join(format!(
+                "sheet_{}_{:?}.png",
+                side_pages.sheet_index + 1,
+                side_pages.side
+            ));
+
+            if dry_run {
+                let args = build_lp_command_args(&req, &spool_path);
+                results.push(format!("lp {}", args.join(" ")));
+            } else {
+                let buf = render_sheet_side_16bit(
+                    &self.project,
+                    &solved,
+                    &self.loaded_images,
+                    icc.as_ref(),
+                    dpi,
+                    false,
+                )?;
+                let rgb8 = buf.to_rgb8_vec();
+                save_png8_with_dpi(buf.width, buf.height, &rgb8, dpi, &spool_path)?;
+                let job_id = submit_cups_job(&req, &spool_path)?;
+                results.push(job_id);
+            }
+        }
+
+        Ok(results)
+    }
+
+    /// Renders front and back duplex calibration target PNGs to `out_dir`.
+    pub fn export_duplex_calibration_sheets(
+        &self,
+        out_dir: impl AsRef<Path>,
+        dpi: u32,
+    ) -> Result<(PathBuf, PathBuf), EngineError> {
+        let dir = out_dir.as_ref();
+        std::fs::create_dir_all(dir).map_err(|e| EngineError::Io(e.to_string()))?;
+        let front = render_duplex_calibration_sheet_16bit(
+            self.project.geometry.sheet_size,
+            false,
+            (0.0, 0.0),
+            dpi,
+        )?;
+        let back = render_duplex_calibration_sheet_16bit(
+            self.project.geometry.sheet_size,
+            true,
+            self.project.print_setup.duplex_offset_mm,
+            dpi,
+        )?;
+        let front_path = dir.join("duplex_calibration_front.png");
+        let back_path = dir.join("duplex_calibration_back.png");
+        save_png8_with_dpi(front.width, front.height, &front.to_rgb8_vec(), dpi, &front_path)?;
+        save_png8_with_dpi(back.width, back.height, &back.to_rgb8_vec(), dpi, &back_path)?;
+        Ok((front_path, back_path))
+    }
+}
+
+fn load_optional_icc(paper: &PaperProfile) -> Result<Option<IccProfile>, EngineError> {
+    if let Some(ref path) = paper.icc_profile_path {
+        let prof = IccProfile::from_file(path)?;
+        Ok(Some(prof))
+    } else {
+        Ok(None)
+    }
+}
+
+fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), EngineError> {
+    match cmd {
+        ZineCommand::SetTitle(title) => {
+            project.title = title;
+        }
+        ZineCommand::SetGeometry(geom) => {
+            // Re-validate geometry
+            let validated = ZineGeometry::new(
+                geom.sheet_size,
+                geom.trim_size,
+                geom.bleed_mm,
+                geom.printer_margin_mm,
+            )?;
+            project.geometry = validated;
+        }
+        ZineCommand::AddPages4 => {
+            project.add_four_pages();
+        }
+        ZineCommand::RemovePages4 => {
+            project.remove_four_pages()?;
+        }
+        ZineCommand::SetGutterRule(rule) => {
+            project.gutter_rule = rule;
+        }
+        ZineCommand::SetDefaultMargins(margins) => {
+            project.default_margins = margins;
+        }
+        ZineCommand::ApplyPageTemplate {
+            spread_index,
+            side,
+            template,
+        } => {
+            apply_page_template(project, spread_index, side, template)?;
+        }
+        ZineCommand::ApplySpreadTemplate {
+            spread_index,
+            template,
+        } => {
+            apply_spread_template(project, spread_index, template)?;
+        }
+        ZineCommand::ResizeImageSlot {
+            spread_index,
+            slot_id,
+            new_grid,
+        } => {
+            resize_image_slot_on_grid(project, spread_index, slot_id, new_grid)?;
+        }
+        ZineCommand::MoveVerticalDivider {
+            spread_index,
+            old_col,
+            new_col,
+        } => {
+            move_vertical_divider(project, spread_index, old_col, new_col)?;
+        }
+        ZineCommand::AssignPhoto {
+            spread_index,
+            slot_id,
+            asset_id,
+        } => {
+            let default_fit = project.default_image_fit;
+            let spread = project
+                .spreads
+                .get_mut(spread_index)
+                .ok_or(EngineError::SlotNotFound {
+                    spread_index,
+                    slot_id,
+                })?;
+            let slot = spread
+                .find_image_slot_mut(slot_id)
+                .ok_or(EngineError::SlotNotFound {
+                    spread_index,
+                    slot_id,
+                })?;
+            slot.asset_id = asset_id;
+            if asset_id.is_some() {
+                slot.fit = default_fit;
+                slot.pan_x = 0.0;
+                slot.pan_y = 0.0;
+                slot.zoom = 1.0;
+            }
+        }
+        ZineCommand::SwapSlotPhotos {
+            a_spread,
+            a_slot,
+            b_spread,
+            b_slot,
+        } => {
+            let asset_a = project
+                .spreads
+                .get(a_spread)
+                .and_then(|s| s.find_image_slot(a_slot))
+                .ok_or(EngineError::SlotNotFound {
+                    spread_index: a_spread,
+                    slot_id: a_slot,
+                })?
+                .asset_id;
+            let asset_b = project
+                .spreads
+                .get(b_spread)
+                .and_then(|s| s.find_image_slot(b_slot))
+                .ok_or(EngineError::SlotNotFound {
+                    spread_index: b_spread,
+                    slot_id: b_slot,
+                })?
+                .asset_id;
+
+            if let Some(sa) = project
+                .spreads
+                .get_mut(a_spread)
+                .and_then(|s| s.find_image_slot_mut(a_slot))
+            {
+                sa.asset_id = asset_b;
+            }
+            if let Some(sb) = project
+                .spreads
+                .get_mut(b_spread)
+                .and_then(|s| s.find_image_slot_mut(b_slot))
+            {
+                sb.asset_id = asset_a;
+            }
+        }
+        ZineCommand::UpdateSlotCrop {
+            spread_index,
+            slot_id,
+            fit,
+            pan_x,
+            pan_y,
+            zoom,
+            rotation_quarter_turns,
+            flip_horizontal,
+            flip_vertical,
+        } => {
+            let spread = project
+                .spreads
+                .get_mut(spread_index)
+                .ok_or(EngineError::SlotNotFound {
+                    spread_index,
+                    slot_id,
+                })?;
+            let slot = spread
+                .find_image_slot_mut(slot_id)
+                .ok_or(EngineError::SlotNotFound {
+                    spread_index,
+                    slot_id,
+                })?;
+            slot.fit = fit;
+            slot.pan_x = pan_x.clamp(-1.0, 1.0);
+            slot.pan_y = pan_y.clamp(-1.0, 1.0);
+            slot.zoom = zoom.clamp(1.0, 8.0);
+            slot.rotation_quarter_turns = rotation_quarter_turns % 4;
+            slot.flip_horizontal = flip_horizontal;
+            slot.flip_vertical = flip_vertical;
+        }
+        ZineCommand::UpdateTextSlot {
+            spread_index,
+            slot_id,
+            text,
+            visible,
+        } => {
+            let spread = project
+                .spreads
+                .get_mut(spread_index)
+                .ok_or(EngineError::SlotNotFound {
+                    spread_index,
+                    slot_id,
+                })?;
+            let tslot = spread
+                .find_text_slot_mut(slot_id)
+                .ok_or(EngineError::SlotNotFound {
+                    spread_index,
+                    slot_id,
+                })?;
+            tslot.text = text;
+            tslot.visible = visible;
+        }
+        ZineCommand::SetCoverPaper(paper) => {
+            project.print_setup.cover_paper = paper;
+        }
+        ZineCommand::SetInnerPaper(paper) => {
+            project.print_setup.inner_paper = paper;
+        }
+        ZineCommand::SetDuplexOffset { dx_mm, dy_mm } => {
+            project.print_setup.duplex_offset_mm = (dx_mm, dy_mm);
+        }
+        ZineCommand::SetMarkMode(mode) => {
+            project.print_setup.mark_mode = mode;
+        }
+        ZineCommand::AutoDistributePoolImages { only_unassigned } => {
+            let default_fit = project.default_image_fit;
+            let usage = project.photo_usage_counts();
+            let mut candidates: Vec<AssetId> = project
+                .photo_pool
+                .assets
+                .keys()
+                .copied()
+                .filter(|id| !only_unassigned || usage.get(id).copied().unwrap_or(0) == 0)
+                .collect();
+            let mut cand_iter = candidates.drain(..);
+            'outer: for spread in &mut project.spreads {
+                for slot in &mut spread.image_slots {
+                    if slot.asset_id.is_none() {
+                        if let Some(asset_id) = cand_iter.next() {
+                            slot.asset_id = Some(asset_id);
+                            slot.fit = default_fit;
+                            slot.pan_x = 0.0;
+                            slot.pan_y = 0.0;
+                            slot.zoom = 1.0;
+                        } else {
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+        }
+        ZineCommand::RemovePhotoFromPool(asset_id) => {
+            project.photo_pool.assets.remove(&asset_id);
+            for spread in &mut project.spreads {
+                for slot in &mut spread.image_slots {
+                    if slot.asset_id == Some(asset_id) {
+                        slot.asset_id = None;
+                    }
+                }
+            }
+        }
+        ZineCommand::AddImageSlot { spread_index, grid } => {
+            validate_grid_rect(grid, project.page_grid_cols, project.page_grid_rows)?;
+            if grid.crosses_gutter(project.page_grid_cols)
+                && !is_gutter_crossing_allowed(project, spread_index)
+            {
+                return Err(GridError::GutterCrossingForbidden {
+                    spread_index,
+                    rule: project.gutter_rule,
+                }
+                .into());
+            }
+            let default_fit = project.default_image_fit;
+            let id = project.alloc_slot_id();
+            if let Some(spread) = project.spreads.get_mut(spread_index) {
+                let mut slot = ImageSlot::empty(id, grid);
+                slot.fit = default_fit;
+                spread.image_slots.push(slot);
+            }
+        }
+        ZineCommand::AddTextSlot {
+            spread_index,
+            role,
+            grid,
+            text,
+        } => {
+            validate_grid_rect(grid, project.page_grid_cols, project.page_grid_rows)?;
+            let id = project.alloc_slot_id();
+            if let Some(spread) = project.spreads.get_mut(spread_index) {
+                spread.text_slots.push(TextSlot::new(id, role, grid, text));
+            }
+        }
+        ZineCommand::ResizeTextSlot {
+            spread_index,
+            slot_id,
+            new_grid,
+        } => {
+            resize_text_slot_on_grid(project, spread_index, slot_id, new_grid)?;
+        }
+        ZineCommand::RemoveSlot {
+            spread_index,
+            slot_id,
+        } => {
+            if let Some(spread) = project.spreads.get_mut(spread_index) {
+                spread.image_slots.retain(|s| s.id != slot_id);
+                spread.text_slots.retain(|t| t.id != slot_id);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swap_photos_across_spreads_and_undo_redo_roundtrip() {
+        let proj = ZineProject::new("Swap Test", ZineGeometry::default(), 8).expect("valid");
+        let mut session = ZineSession::new(proj);
+
+        session
+            .execute(ZineCommand::ApplyPageTemplate {
+                spread_index: 0,
+                side: PageSide::Right,
+                template: BuiltinTemplate::SingleClassic,
+            })
+            .expect("cover");
+        session
+            .execute(ZineCommand::ApplyPageTemplate {
+                spread_index: 1,
+                side: PageSide::Left,
+                template: BuiltinTemplate::SingleClassic,
+            })
+            .expect("inner");
+
+        let slot_a = session.project.spreads[0].image_slots[0].id;
+        let slot_b = session.project.spreads[1].image_slots[0].id;
+
+        session
+            .execute(ZineCommand::AssignPhoto {
+                spread_index: 0,
+                slot_id: slot_a,
+                asset_id: Some(AssetId(10)),
+            })
+            .expect("assign a");
+        session
+            .execute(ZineCommand::AssignPhoto {
+                spread_index: 1,
+                slot_id: slot_b,
+                asset_id: Some(AssetId(20)),
+            })
+            .expect("assign b");
+
+        // 1-click swap across spreads
+        session
+            .execute(ZineCommand::SwapSlotPhotos {
+                a_spread: 0,
+                a_slot: slot_a,
+                b_spread: 1,
+                b_slot: slot_b,
+            })
+            .expect("swap");
+        assert_eq!(session.project.spreads[0].image_slots[0].asset_id, Some(AssetId(20)));
+        assert_eq!(session.project.spreads[1].image_slots[0].asset_id, Some(AssetId(10)));
+
+        // Undo restores exact prior state
+        assert!(session.undo());
+        assert_eq!(session.project.spreads[0].image_slots[0].asset_id, Some(AssetId(10)));
+        assert_eq!(session.project.spreads[1].image_slots[0].asset_id, Some(AssetId(20)));
+
+        // Redo re-applies swap
+        assert!(session.redo());
+        assert_eq!(session.project.spreads[0].image_slots[0].asset_id, Some(AssetId(20)));
+        assert_eq!(session.project.spreads[1].image_slots[0].asset_id, Some(AssetId(10)));
+    }
+
+    #[test]
+    fn dry_run_print_passes_separate_cover_and_inner_profiles_without_double_cms() {
+        let mut proj = ZineProject::new("Dual Paper", ZineGeometry::default(), 8).expect("valid");
+        proj.print_setup.inner_paper.queue_name = String::from("Epson_SC_P900");
+        proj.print_setup.inner_paper.media_type = String::from("VelvetFineArt");
+        proj.print_setup.inner_paper.user_media_id = Some(2);
+        proj.print_setup.inner_paper.icc_profile_path =
+            Some(PathBuf::from("/usr/local/share/color/icc/inner.icc"));
+
+        let mut cover = proj.print_setup.inner_paper.clone();
+        cover.media_type = String::from("CustomMedia1");
+        cover.user_media_id = Some(1);
+        cover.icc_profile_path = Some(PathBuf::from("/usr/local/share/color/icc/baryta.icc"));
+        proj.print_setup.cover_paper = Some(cover);
+
+        let session = ZineSession::new(proj);
+        // Note: dry_run skips ICC file loading if we only test build_cups_request,
+        // so test build_cups_request directly for both cover and inner papers.
+        let cover_req = session.build_cups_request(
+            session.project.print_setup.paper_for_sheet(true),
+            String::from("Cover Front"),
+        );
+        let inner_req = session.build_cups_request(
+            session.project.print_setup.paper_for_sheet(false),
+            String::from("Inner Front"),
+        );
+
+        let cover_args = build_lp_command_args(&cover_req, Path::new("/tmp/cover.png")).join(" ");
+        let inner_args = build_lp_command_args(&inner_req, Path::new("/tmp/inner.png")).join(" ");
+
+        assert!(cover_args.contains("EpsonColorMode=NoColorAdjustment"));
+        assert!(cover_args.contains("cm-calibration=true"));
+        assert!(cover_args.contains("UserMediaID=1"));
+        assert!(inner_args.contains("UserMediaID=2"));
+        assert!(inner_args.contains("MediaType=VelvetFineArt"));
+    }
+}

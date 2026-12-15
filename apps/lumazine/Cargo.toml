@@ -1,0 +1,15 @@
+[package]
+name = "lumazine"
+description = "LumaZine Desktop Fine-Art Photo Zine & Booklet Studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lumazine-ui-egui = { workspace = true }
+egui = { workspace = true }
+eframe = { workspace = true }

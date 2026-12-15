@@ -1,0 +1,16 @@
+[package]
+name = "lumazine-impose"
+description = "L2 saddle-stitch imposition engine, 3-layer sheet centering, crop/fold mark generator, and manual duplex pass planner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lumaprint-geom = { workspace = true }
+lumazine-doc = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }

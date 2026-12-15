@@ -1,0 +1,27 @@
+[package]
+name = "lumazine-ui-egui"
+description = "L6 Fine-Art Desktop UI (egui/eframe) for LumaZine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lumaprint-i18n = { workspace = true }
+lumaprint-geom = { workspace = true }
+lumaprint-color = { workspace = true }
+lumaprint-cms = { workspace = true }
+lumaprint-cups = { workspace = true }
+lumazine-doc = { workspace = true }
+lumazine-grid = { workspace = true }
+lumazine-impose = { workspace = true }
+lumazine-render = { workspace = true }
+lumazine-engine = { workspace = true }
+egui = { workspace = true }
+eframe = { workspace = true }
+rfd = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
