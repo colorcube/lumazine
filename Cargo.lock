@@ -1736,6 +1736,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "lumaprint-doc"
+version = "0.1.4"
+dependencies = [
+ "lumaprint-cms",
+ "lumaprint-codecs",
+ "lumaprint-color",
+ "lumaprint-geom",
+ "lumaprint-i18n",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lumaprint-geom"
 version = "0.1.4"
 dependencies = [
@@ -1754,6 +1768,7 @@ dependencies = [
  "egui",
  "lumaprint-cms",
  "lumaprint-color",
+ "lumaprint-doc",
  "lumaprint-geom",
  "lumaprint-i18n",
  "serde",
