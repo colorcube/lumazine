@@ -48,7 +48,8 @@ pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
 };
 use lumaprint_ui_kit::{
-    ResizeHandle, draw_resize_handles, hit_test_resize_handles,
+    ResizeHandle, SELECTION_COLOR, SELECTION_HANDLE_FILL, draw_resize_handles,
+    draw_selection_frame, hit_test_resize_handles,
     add_length_drag, add_length_slider, build_thumbnail_color_image, fmt_mm, locale_slider,
     sync_wayland_display_space,
 };
@@ -2905,19 +2906,9 @@ impl LumaZineApp {
                                     StrokeKind::Inside,
                                 );
                             } else if is_sel {
-                                painter.rect_stroke(
-                                    r,
-                                    CornerRadius::ZERO,
-                                    Stroke::new(1.8_f32, t.accent),
-                                    StrokeKind::Middle,
-                                );
-                                draw_resize_handles(&painter, r, hover_pos, t.accent);
-                                draw_move_handle(
-                                    &painter,
-                                    move_handle_rect(r, canvas_rect),
-                                    hover_pos,
-                                    t.accent,
-                                );
+                                draw_selection_frame(&painter, r);
+                                draw_resize_handles(&painter, r, hover_pos);
+                                draw_move_handle(&painter, move_handle_rect(r, canvas_rect), hover_pos);
                             } else if self.show_slot_guides || is_empty || is_hovered {
                                 let col = if is_hovered { t.accent } else { t.text_dim };
                                 draw_dashed_rect(&painter, r, 6.0, 4.0, Stroke::new(1.1_f32, col));
@@ -3188,21 +3179,12 @@ impl LumaZineApp {
                             let is_editing = self.editing_text_slot == Some(tslot.id);
                             let is_hovered = pointer_pos.is_some_and(|p| r.contains(p));
 
-                            // Distinct violet text frame + 'T' badge (clearly different from blue image frames)
+                            // Text frames: same blue selection while editing as image frames;
+                            // violet guide + 'T' badge on hover keep them distinct from image frames.
                             if is_editing {
-                                painter.rect_stroke(
-                                    r,
-                                    CornerRadius::ZERO,
-                                    Stroke::new(1.8_f32, TEXT_FRAME_COLOR),
-                                    StrokeKind::Middle,
-                                );
-                                draw_resize_handles(&painter, r, hover_pos, TEXT_FRAME_COLOR);
-                                draw_move_handle(
-                                    &painter,
-                                    move_handle_rect(r, canvas_rect),
-                                    hover_pos,
-                                    TEXT_FRAME_COLOR,
-                                );
+                                draw_selection_frame(&painter, r);
+                                draw_resize_handles(&painter, r, hover_pos);
+                                draw_move_handle(&painter, move_handle_rect(r, canvas_rect), hover_pos);
                                 inline_text_editor_rect = Some((tslot.id, r));
                             } else {
                                 if self.show_slot_guides || is_hovered {
@@ -5241,18 +5223,20 @@ fn move_handle_rect(r_scr: Rect, canvas_rect: Rect) -> Rect {
 }
 
 /// Paints the `✥` move-handle pill with hover enlargement & contrast highlight.
-fn draw_move_handle(p: &egui::Painter, mv_rect: Rect, hover_pos: Option<Pos2>, accent: Color32) {
+/// Move grip above a selected frame, styled like the resize handles.
+fn draw_move_handle(p: &egui::Painter, mv_rect: Rect, hover_pos: Option<Pos2>) {
     let is_hovered = hover_pos.is_some_and(|h| mv_rect.expand(6.0).contains(h));
     let draw_r = if is_hovered { mv_rect.expand(1.5) } else { mv_rect };
-    p.rect_filled(
-        draw_r,
-        CornerRadius::same(4),
-        if is_hovered { accent } else { Color32::WHITE },
-    );
+    let (fill, rim) = if is_hovered {
+        (SELECTION_COLOR, SELECTION_HANDLE_FILL)
+    } else {
+        (SELECTION_HANDLE_FILL, SELECTION_COLOR)
+    };
+    p.rect_filled(draw_r, CornerRadius::same(4), fill);
     p.rect_stroke(
         draw_r,
         CornerRadius::same(4),
-        Stroke::new(1.6_f32, if is_hovered { Color32::WHITE } else { accent }),
+        Stroke::new(1.6_f32, rim),
         StrokeKind::Middle,
     );
     p.text(
@@ -5260,7 +5244,7 @@ fn draw_move_handle(p: &egui::Painter, mv_rect: Rect, hover_pos: Option<Pos2>, a
         Align2::CENTER_CENTER,
         "✥",
         FontId::proportional(11.0),
-        if is_hovered { Color32::WHITE } else { accent },
+        rim,
     );
 }
 
