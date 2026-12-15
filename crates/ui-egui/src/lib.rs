@@ -44,7 +44,10 @@ use std::path::PathBuf;
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
 };
-use lumaprint_ui_kit::{add_length_drag, add_length_slider, fmt_mm, locale_slider};
+use lumaprint_ui_kit::{
+    add_length_drag, add_length_slider, build_thumbnail_color_image, fmt_mm, locale_slider,
+    sync_wayland_display_space,
+};
 
 /// LumaZine edits lengths in millimetres only (no unit setting yet).
 const MM: DisplayUnit = DisplayUnit::Mm;
@@ -413,6 +416,18 @@ impl LumaZineApp {
         }
     }
 
+    /// Follows the monitor's color space (Wayland `wp_color_manager_v1`, `Auto`) and
+    /// re-renders previews and thumbnails when it changes.
+    fn sync_display_color_space(&mut self) {
+        let resolved = sync_wayland_display_space(None);
+        let setup = &mut self.session.project.print_setup;
+        if setup.display_space != resolved {
+            setup.display_space = resolved;
+            self.thumb_textures.clear();
+            self.mark_all_previews_dirty();
+        }
+    }
+
     fn mark_all_previews_dirty(&mut self) {
         self.preview_dirty = true;
         self.spread_thumbs_dirty = true;
@@ -724,6 +739,7 @@ impl LumaZineApp {
             self.last_applied_theme = Some((self.theme_kind, scale_key));
         }
 
+        self.sync_display_color_space();
         self.handle_keyboard_and_wheel_shortcuts(ctx);
 
         // OS drag-and-drop for images & `.lumazine` projects
@@ -966,8 +982,9 @@ impl LumaZineApp {
             .collect();
 
         for id in missing {
-            if let Some((buf, _)) = self.session.loaded_images.get(&id) {
-                let thumb = downsample_thumbnail(buf, 128);
+            if let Some((buf, src_space)) = self.session.loaded_images.get(&id) {
+                let display = self.session.project.print_setup.display_space;
+                let thumb = build_thumbnail_color_image(buf, *src_space, display, 128, 128);
                 let tex = ctx.load_texture(
                     format!("pool_thumb_{}", id.0),
                     thumb,
@@ -5186,29 +5203,6 @@ fn build_starter_project() -> ZineProject {
 fn buffer16_to_color_image(buf: &ImageBuffer16) -> ColorImage {
     let rgb8 = buf.to_rgb8_vec();
     ColorImage::from_rgb([buf.width as usize, buf.height as usize], &rgb8)
-}
-
-fn downsample_thumbnail(buf: &ImageBuffer16, max_side: u32) -> ColorImage {
-    let w = buf.width.max(1);
-    let h = buf.height.max(1);
-    let scale = (f64::from(max_side) / f64::from(w.max(h))).min(1.0);
-    let tw = (f64::from(w) * scale).round().max(1.0) as u32;
-    let th = (f64::from(h) * scale).round().max(1.0) as u32;
-    let mut rgb8 = Vec::with_capacity((tw as usize) * (th as usize) * 3);
-    for y in 0..th {
-        let sy = ((u64::from(y) * u64::from(h)) / u64::from(th)).min(u64::from(h - 1)) as u32;
-        for x in 0..tw {
-            let sx = ((u64::from(x) * u64::from(w)) / u64::from(tw)).min(u64::from(w - 1)) as u32;
-            let px = buf
-                .get_pixel(sx, sy)
-                .map(|p| p.to_rgb8())
-                .unwrap_or(lumaprint_color::Rgb8::WHITE);
-            rgb8.push(px.r);
-            rgb8.push(px.g);
-            rgb8.push(px.b);
-        }
-    }
-    ColorImage::from_rgb([tw as usize, th as usize], &rgb8)
 }
 
 /// Hit-tests the 8 resize handles (`14.0 px` catch radius) and 4 border edges (`±7.0 px` band)

@@ -60,6 +60,12 @@ eframe = { version = "0.31.1", default-features = false, features = ["glow", "de
 rfd = "0.15"
 tempfile = "3"
 
+# LumaPrint's patched winit (Wayland wp_color_manager_v1 monitor color management,
+# file drag-and-drop fixes). Patches only apply from the root workspace, so LumaZine
+# must repeat LumaPrint's entry; lumaprint-ui-kit relies on it.
+[patch.crates-io]
+winit = { path = "../LumaPrint/vendor/winit" }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 

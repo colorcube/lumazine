@@ -130,7 +130,7 @@ pub fn render_spread_16bit_with_options(
         paper,
         icc_profile,
         project.print_setup.softproof,
-        for_screen_preview,
+        for_screen_preview.then_some(project.print_setup.display_space),
     );
 
     Ok(canvas)
@@ -186,7 +186,7 @@ pub fn render_sheet_side_16bit(
         paper,
         icc_profile,
         project.print_setup.softproof,
-        for_screen_preview,
+        for_screen_preview.then_some(project.print_setup.display_space),
     );
 
     if sheet.rotate_180 {
@@ -745,36 +745,41 @@ fn draw_text_slot(
     }
 }
 
+/// Applies ABW toning or the paper ICC transform to the sRGB canvas.
+///
+/// `screen_display_space = Some(space)` renders a screen preview encoded in the monitor's
+/// color space (softproofed when enabled); `None` renders printer output.
 fn apply_color_pipeline(
     canvas: &mut ImageBuffer16,
     paper: &PaperProfile,
     icc_profile: Option<&IccProfile>,
     softproof: lumaprint_cms::SoftproofConfig,
-    for_screen_preview: bool,
+    screen_display_space: Option<WorkingColorSpace>,
 ) {
     if let Some(ref abw) = paper.abw {
         abw.apply_to_buffer(canvas);
+        if let Some(display) = screen_display_space {
+            WorkingColorSpace::Srgb.convert_buffer_to(canvas, display);
+        }
         return;
     }
-    if let Some(prof) = icc_profile {
-        if for_screen_preview {
-            if softproof.enabled {
-                prof.apply_softproof(
-                    WorkingColorSpace::Srgb,
-                    canvas,
-                    paper.rendering_intent,
-                    paper.black_point_compensation,
-                    softproof,
-                );
-            }
-        } else {
-            prof.transform_buffer_in_place(
-                WorkingColorSpace::Srgb,
-                canvas,
-                paper.rendering_intent,
-                paper.black_point_compensation,
-            );
-        }
+    match (icc_profile, screen_display_space) {
+        (Some(prof), Some(display)) if softproof.enabled => prof.apply_softproof_to_display(
+            WorkingColorSpace::Srgb,
+            display,
+            canvas,
+            paper.rendering_intent,
+            paper.black_point_compensation,
+            softproof,
+        ),
+        (_, Some(display)) => WorkingColorSpace::Srgb.convert_buffer_to(canvas, display),
+        (Some(prof), None) => prof.transform_buffer_in_place(
+            WorkingColorSpace::Srgb,
+            canvas,
+            paper.rendering_intent,
+            paper.black_point_compensation,
+        ),
+        (None, None) => {}
     }
 }
 
@@ -796,6 +801,28 @@ mod tests {
     use lumazine_doc::{ZineGeometry, ZineProject};
     use lumazine_grid::{BuiltinTemplate, PageSide, apply_page_template};
     use lumazine_impose::{impose_saddle_stitch, solve_sheet_side};
+
+    #[test]
+    fn screen_preview_is_encoded_in_display_space_but_print_output_is_not() {
+        let mut canvas = ImageBuffer16::new_solid(4, 4, Rgb16::new(0, 65535, 0)).expect("buf");
+        let paper = PaperProfile::default();
+        let proof = lumaprint_cms::SoftproofConfig::default();
+
+        let mut print = canvas.clone();
+        apply_color_pipeline(&mut print, &paper, None, proof, None);
+        assert_eq!(print.get_pixel(0, 0), Some(Rgb16::new(0, 65535, 0)));
+
+        apply_color_pipeline(
+            &mut canvas,
+            &paper,
+            None,
+            proof,
+            Some(WorkingColorSpace::DisplayP3),
+        );
+        let px = canvas.get_pixel(0, 0).expect("pixel");
+        // sRGB green sits inside Display P3, so it is encoded less saturated there.
+        assert!(px.g < 65535 && px.r > 0);
+    }
 
     #[test]
     fn renders_imposed_sheet_with_image_and_marks_at_exact_dimensions() {

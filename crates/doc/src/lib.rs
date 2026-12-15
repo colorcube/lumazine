@@ -331,6 +331,10 @@ pub struct PrintSetup {
     pub output_sharpening: f32,
     /// Live softproof configuration for interactive preview.
     pub softproof: SoftproofConfig,
+    /// Monitor color space the screen preview is converted to (runtime only, set by the GUI
+    /// from Wayland color management; never stored in the project file).
+    #[serde(skip)]
+    pub display_space: WorkingColorSpace,
 }
 
 impl Default for PrintSetup {
@@ -346,6 +350,7 @@ impl Default for PrintSetup {
             crop_mark_length_mm: 5.0,
             output_sharpening: 0.25,
             softproof: SoftproofConfig::default(),
+            display_space: WorkingColorSpace::Srgb,
         }
     }
 }
