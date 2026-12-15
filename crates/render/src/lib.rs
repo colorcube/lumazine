@@ -83,9 +83,14 @@ pub fn render_spread_16bit_with_options(
         .get(spread_index)
         .ok_or(RenderError::InvalidSpreadIndex(spread_index))?;
 
+    let canvas_space = composite_space(spread_image_spaces(project, spread_index, images));
     let w_px = mm_to_dots(solved.spread_width_mm, target_dpi).max(1) as u32;
     let h_px = mm_to_dots(solved.spread_height_mm, target_dpi).max(1) as u32;
-    let mut canvas = ImageBuffer16::new_solid(w_px, h_px, spread.background_color.to_rgb16())?;
+    let mut canvas = ImageBuffer16::new_solid(
+        w_px,
+        h_px,
+        srgb_to_canvas(spread.background_color, canvas_space),
+    )?;
 
     let full_clip = RectMm {
         x_mm: 0.0,
@@ -100,6 +105,7 @@ pub fn render_spread_16bit_with_options(
                 if let Some((src_buf, src_space)) = images.get(&asset_id) {
                     blit_image_slot(
                         &mut canvas,
+                        canvas_space,
                         src_buf,
                         *src_space,
                         slot,
@@ -116,7 +122,14 @@ pub fn render_spread_16bit_with_options(
         for solved_text in &solved.text_rects {
             if let Some(tslot) = spread.find_text_slot(solved_text.slot_id) {
                 if tslot.visible && !tslot.text.is_empty() {
-                    draw_text_slot(&mut canvas, tslot, solved_text.rect_mm, full_clip, target_dpi);
+                    draw_text_slot(
+                        &mut canvas,
+                        canvas_space,
+                        tslot,
+                        solved_text.rect_mm,
+                        full_clip,
+                        target_dpi,
+                    );
                 }
             }
         }
@@ -127,6 +140,7 @@ pub fn render_spread_16bit_with_options(
         .paper_for_sheet(project.is_cover_spread(spread_index));
     apply_color_pipeline(
         &mut canvas,
+        canvas_space,
         paper,
         icc_profile,
         project.print_setup.softproof,
@@ -145,13 +159,21 @@ pub fn render_sheet_side_16bit(
     target_dpi: u32,
     for_screen_preview: bool,
 ) -> Result<ImageBuffer16, RenderError> {
+    let canvas_space = composite_space(
+        [sheet.pages.left_page, sheet.pages.right_page]
+            .into_iter()
+            .filter_map(|page| project.locate_page(page))
+            .flat_map(|(spread_index, _)| spread_image_spaces(project, spread_index, images)),
+    );
     let w_px = mm_to_dots(sheet.sheet_size_mm.width_mm, target_dpi).max(1) as u32;
     let h_px = mm_to_dots(sheet.sheet_size_mm.height_mm, target_dpi).max(1) as u32;
+    // Paper white is (1, 1, 1) in every RGB working space.
     let mut canvas = ImageBuffer16::new_solid(w_px, h_px, Rgb16::WHITE)?;
 
     // Render left logical page into `left_trim_mm` clipped to `left_clip_mm`
     render_logical_page_onto_sheet(
         &mut canvas,
+        canvas_space,
         project,
         sheet.pages.left_page,
         sheet.left_trim_mm,
@@ -163,6 +185,7 @@ pub fn render_sheet_side_16bit(
     // Render right logical page into `right_trim_mm` clipped to `right_clip_mm`
     render_logical_page_onto_sheet(
         &mut canvas,
+        canvas_space,
         project,
         sheet.pages.right_page,
         sheet.right_trim_mm,
@@ -172,7 +195,7 @@ pub fn render_sheet_side_16bit(
     );
 
     // Draw crop & fold marks in neutral dark gray (hairline ~0.15 mm)
-    let mark_color = Rgb8::new(45, 45, 45).to_rgb16();
+    let mark_color = srgb_to_canvas(Rgb8::new(45, 45, 45), canvas_space);
     for mark in &sheet.marks {
         draw_mark_line_mm(&mut canvas, *mark, mark_color, target_dpi);
     }
@@ -183,6 +206,7 @@ pub fn render_sheet_side_16bit(
         .paper_for_sheet(sheet.pages.is_cover_sheet);
     apply_color_pipeline(
         &mut canvas,
+        canvas_space,
         paper,
         icc_profile,
         project.print_setup.softproof,
@@ -292,8 +316,10 @@ pub fn render_duplex_calibration_sheet_16bit(
     Ok(canvas)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_logical_page_onto_sheet(
     canvas: &mut ImageBuffer16,
+    canvas_space: WorkingColorSpace,
     project: &ZineProject,
     page_number: usize,
     target_trim_mm: RectMm,
@@ -313,7 +339,12 @@ fn render_logical_page_onto_sheet(
 
     // Fill page background inside clip rect if non-white
     if spread.background_color != Rgb8::WHITE {
-        fill_rect_mm(canvas, clip_mm, spread.background_color.to_rgb16(), target_dpi);
+        fill_rect_mm(
+            canvas,
+            clip_mm,
+            srgb_to_canvas(spread.background_color, canvas_space),
+            target_dpi,
+        );
     }
 
     // Offset to translate spread-local coordinates into sheet-local coordinates for this page half.
@@ -340,6 +371,7 @@ fn render_logical_page_onto_sheet(
                 if let Some((src_buf, src_space)) = images.get(&asset_id) {
                     blit_image_slot(
                         canvas,
+                        canvas_space,
                         src_buf,
                         *src_space,
                         slot,
@@ -364,7 +396,7 @@ fn render_logical_page_onto_sheet(
         }
         if let Some(tslot) = spread.find_text_slot(solved_text.slot_id) {
             if tslot.visible && !tslot.text.is_empty() {
-                draw_text_slot(canvas, tslot, sheet_rect, clip_mm, target_dpi);
+                draw_text_slot(canvas, canvas_space, tslot, sheet_rect, clip_mm, target_dpi);
             }
         }
     }
@@ -391,8 +423,10 @@ fn fill_rect_mm(canvas: &mut ImageBuffer16, rect: RectMm, color: Rgb16, dpi: u32
 
 /// Blits an `ImageSlot` into `canvas` using Lanczos3 resampling (parallelized over destination rows),
 /// honoring `fit`, `pan_x`, `pan_y`, `zoom`, `rotation_quarter_turns`, and `clip_mm`.
+#[allow(clippy::too_many_arguments)]
 fn blit_image_slot(
     canvas: &mut ImageBuffer16,
+    canvas_space: WorkingColorSpace,
     src: &ImageBuffer16,
     src_space: WorkingColorSpace,
     slot: &ImageSlot,
@@ -472,16 +506,12 @@ fn blit_image_slot(
                 } else {
                     sample_bilinear(src, sx, sy)
                 };
-                let srgb_px = if src_space == WorkingColorSpace::Srgb {
-                    px
-                } else {
-                    src_space.convert_pixel_to(px, WorkingColorSpace::Srgb)
-                };
+                let out_px = src_space.convert_pixel_to(px, canvas_space);
                 let idx = (x as usize) * 3;
                 if let Some(dst_px) = row_data.get_mut(idx..idx + 3) {
-                    dst_px[0] = srgb_px.r;
-                    dst_px[1] = srgb_px.g;
-                    dst_px[2] = srgb_px.b;
+                    dst_px[0] = out_px.r;
+                    dst_px[1] = out_px.g;
+                    dst_px[2] = out_px.b;
                 }
             }
         });
@@ -659,6 +689,7 @@ fn load_font_bytes(family_name: &str) -> Option<Vec<u8>> {
 /// Rasterizes a minimalist `TextSlot` onto the 16-bit canvas using `ab_glyph` with anti-aliased 16-bit alpha blending.
 fn draw_text_slot(
     canvas: &mut ImageBuffer16,
+    canvas_space: WorkingColorSpace,
     slot: &TextSlot,
     rect_mm: RectMm,
     clip_mm: RectMm,
@@ -684,7 +715,7 @@ fn draw_text_slot(
     let clip_x1 = mm_to_dots(clip_mm.x_mm + clip_mm.width_mm, dpi).clamp(0, canvas.width as i32);
     let clip_y1 = mm_to_dots(clip_mm.y_mm + clip_mm.height_mm, dpi).clamp(0, canvas.height as i32);
 
-    let ink = slot.color.to_rgb16();
+    let ink = srgb_to_canvas(slot.color, canvas_space);
     let line_height = (scaled_font.ascent() - scaled_font.descent() + scaled_font.line_gap()).max(scale_px);
     let mut baseline_y = (y0 as f32) + scaled_font.ascent();
 
@@ -745,18 +776,62 @@ fn draw_text_slot(
     }
 }
 
-/// Applies ABW toning or the paper ICC transform to the sRGB canvas.
+/// Working space a page is composited in: the narrowest space that holds every photo on it.
+///
+/// Only sRGB photos keep the page in sRGB (no conversion cost); a single wide-gamut space
+/// (e.g. Adobe RGB) is used as is; a mix of non-nested wide spaces (Adobe RGB + Display P3)
+/// or any ProPhoto photo falls back to ProPhoto RGB, which encloses them all. Compositing in
+/// sRGB would clip saturated colors before the printer profile ever sees them.
+fn composite_space(spaces: impl IntoIterator<Item = WorkingColorSpace>) -> WorkingColorSpace {
+    let mut wide: Option<WorkingColorSpace> = None;
+    for space in spaces {
+        match (space, wide) {
+            (WorkingColorSpace::Srgb, _) => {}
+            (WorkingColorSpace::ProPhotoRgb, _) => return WorkingColorSpace::ProPhotoRgb,
+            (s, None) => wide = Some(s),
+            (s, Some(w)) if s == w => {}
+            (_, Some(_)) => return WorkingColorSpace::ProPhotoRgb,
+        }
+    }
+    wide.unwrap_or(WorkingColorSpace::Srgb)
+}
+
+/// Color spaces of the loaded photos placed in `spread_index`.
+fn spread_image_spaces<'a>(
+    project: &'a ZineProject,
+    spread_index: usize,
+    images: &'a LoadedImageMap,
+) -> impl Iterator<Item = WorkingColorSpace> + 'a {
+    project
+        .spreads
+        .get(spread_index)
+        .into_iter()
+        .flat_map(|spread| spread.image_slots.iter())
+        .filter_map(|slot| slot.asset_id)
+        .filter_map(|id| images.get(&id).map(|(_, space)| *space))
+}
+
+/// UI colors (backgrounds, text, marks) are picked as sRGB; encodes one in the page's space.
+fn srgb_to_canvas(color: Rgb8, canvas_space: WorkingColorSpace) -> Rgb16 {
+    WorkingColorSpace::Srgb.convert_pixel_to(color.to_rgb16(), canvas_space)
+}
+
+/// Applies ABW toning or the paper ICC transform to a canvas encoded in `canvas_space`.
 ///
 /// `screen_display_space = Some(space)` renders a screen preview encoded in the monitor's
-/// color space (softproofed when enabled); `None` renders printer output.
+/// color space (softproofed when enabled); `None` renders printer output. Without an ICC
+/// profile the printer driver manages color and expects sRGB.
 fn apply_color_pipeline(
     canvas: &mut ImageBuffer16,
+    canvas_space: WorkingColorSpace,
     paper: &PaperProfile,
     icc_profile: Option<&IccProfile>,
     softproof: lumaprint_cms::SoftproofConfig,
     screen_display_space: Option<WorkingColorSpace>,
 ) {
     if let Some(ref abw) = paper.abw {
+        // ABW toning uses Rec.709 (sRGB) luminance weights and the driver expects sRGB input.
+        canvas_space.convert_buffer_to(canvas, WorkingColorSpace::Srgb);
         abw.apply_to_buffer(canvas);
         if let Some(display) = screen_display_space {
             WorkingColorSpace::Srgb.convert_buffer_to(canvas, display);
@@ -765,21 +840,21 @@ fn apply_color_pipeline(
     }
     match (icc_profile, screen_display_space) {
         (Some(prof), Some(display)) if softproof.enabled => prof.apply_softproof_to_display(
-            WorkingColorSpace::Srgb,
+            canvas_space,
             display,
             canvas,
             paper.rendering_intent,
             paper.black_point_compensation,
             softproof,
         ),
-        (_, Some(display)) => WorkingColorSpace::Srgb.convert_buffer_to(canvas, display),
+        (_, Some(display)) => canvas_space.convert_buffer_to(canvas, display),
         (Some(prof), None) => prof.transform_buffer_in_place(
-            WorkingColorSpace::Srgb,
+            canvas_space,
             canvas,
             paper.rendering_intent,
             paper.black_point_compensation,
         ),
-        (None, None) => {}
+        (None, None) => canvas_space.convert_buffer_to(canvas, WorkingColorSpace::Srgb),
     }
 }
 
@@ -809,11 +884,12 @@ mod tests {
         let proof = lumaprint_cms::SoftproofConfig::default();
 
         let mut print = canvas.clone();
-        apply_color_pipeline(&mut print, &paper, None, proof, None);
+        apply_color_pipeline(&mut print, WorkingColorSpace::Srgb, &paper, None, proof, None);
         assert_eq!(print.get_pixel(0, 0), Some(Rgb16::new(0, 65535, 0)));
 
         apply_color_pipeline(
             &mut canvas,
+            WorkingColorSpace::Srgb,
             &paper,
             None,
             proof,
@@ -822,6 +898,56 @@ mod tests {
         let px = canvas.get_pixel(0, 0).expect("pixel");
         // sRGB green sits inside Display P3, so it is encoded less saturated there.
         assert!(px.g < 65535 && px.r > 0);
+    }
+
+    #[test]
+    fn composite_space_is_narrowest_space_enclosing_all_photos() {
+        use WorkingColorSpace::{AdobeRgb1998, DisplayP3, ProPhotoRgb, Srgb};
+        assert_eq!(composite_space([]), Srgb);
+        assert_eq!(composite_space([Srgb, Srgb]), Srgb);
+        assert_eq!(composite_space([Srgb, AdobeRgb1998, AdobeRgb1998]), AdobeRgb1998);
+        assert_eq!(composite_space([DisplayP3, Srgb]), DisplayP3);
+        assert_eq!(composite_space([AdobeRgb1998, DisplayP3]), ProPhotoRgb);
+        assert_eq!(composite_space([Srgb, ProPhotoRgb]), ProPhotoRgb);
+    }
+
+    #[test]
+    fn adobe_rgb_photo_is_not_clipped_to_srgb_before_output() {
+        let mut proj = ZineProject::new("Gamut Test", ZineGeometry::default(), 8).expect("valid");
+        apply_page_template(&mut proj, 0, PageSide::Right, BuiltinTemplate::CoverClassicTitle)
+            .expect("cover");
+        let asset_id = proj.photo_pool.add_asset(
+            std::path::PathBuf::from("green.tif"),
+            64,
+            64,
+            WorkingColorSpace::AdobeRgb1998,
+            String::from("Adobe RGB (1998)"),
+        );
+        proj.spreads[0].image_slots[0].asset_id = Some(asset_id);
+        // Pure Adobe RGB green lies far outside sRGB.
+        let green = Rgb16::new(0, 65535, 0);
+        let mut images = LoadedImageMap::new();
+        images.insert(
+            asset_id,
+            (ImageBuffer16::new_solid(64, 64, green).expect("solid"), WorkingColorSpace::AdobeRgb1998),
+        );
+
+        let dpi = 50;
+        let solved = solve_spread_layout(&proj, 0).expect("layout");
+        let rect = solved.image_rects[0].rect_mm;
+        let cx = mm_to_dots(rect.x_mm + rect.width_mm * 0.5, dpi) as u32;
+        let cy = mm_to_dots(rect.y_mm + rect.height_mm * 0.5, dpi) as u32;
+
+        // An Adobe RGB monitor must show the photo's own values (sRGB compositing would clip).
+        proj.print_setup.display_space = WorkingColorSpace::AdobeRgb1998;
+        let preview = render_spread_16bit(&proj, 0, &images, None, dpi, true).expect("preview");
+        let px = preview.get_pixel(cx, cy).expect("pixel");
+        assert!(px.r < 300 && px.g > 65200 && px.b < 300, "{px:?}");
+
+        // Without a paper profile the driver gets sRGB, i.e. the color clipped only at the end.
+        let print = render_spread_16bit(&proj, 0, &images, None, dpi, false).expect("print");
+        let expected = WorkingColorSpace::AdobeRgb1998.convert_pixel_to(green, WorkingColorSpace::Srgb);
+        assert_eq!(print.get_pixel(cx, cy), Some(expected));
     }
 
     #[test]
