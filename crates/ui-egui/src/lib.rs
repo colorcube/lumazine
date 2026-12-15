@@ -35,8 +35,9 @@ pub use lumaprint_ui_kit::{
 };
 use lumaprint_ui_kit::{
     ResizeHandle, SELECTION_COLOR, SELECTION_HANDLE_FILL, add_length_drag, add_length_slider,
-    build_thumbnail_color_image, draw_resize_handles, draw_selection_frame, fmt_mm,
-    hit_test_resize_handles, locale_slider, sync_wayland_display_space,
+    build_thumbnail_color_image, draw_dashed_line, draw_dashed_rect, draw_frame_guide,
+    draw_resize_handles, draw_selection_frame, fmt_mm, hit_test_resize_handles, locale_slider,
+    sync_wayland_display_space,
 };
 use lumazine_doc::{
     AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode,
@@ -417,6 +418,35 @@ impl LumaZineApp {
             self.thumb_textures.clear();
             self.mark_all_previews_dirty();
         }
+    }
+
+    /// On-screen area the photo in `slot` is drawn in inside its frame `frame_px`
+    /// (`None` for an empty slot or a photo that is not loaded).
+    fn slot_image_screen_rect(&self, slot: &ImageSlot, frame_px: Rect) -> Option<Rect> {
+        let (buf, _) = self.session.loaded_images.get(&slot.asset_id?)?;
+        let (w, h) = if slot.rotation_quarter_turns % 2 == 1 {
+            (buf.height, buf.width)
+        } else {
+            (buf.width, buf.height)
+        };
+        let frame = RectMm::new(
+            f64::from(frame_px.min.x),
+            f64::from(frame_px.min.y),
+            f64::from(frame_px.width()),
+            f64::from(frame_px.height()),
+        );
+        let d = place_image_in_frame(
+            frame,
+            f64::from(w) / f64::from(h.max(1)),
+            slot.fit == ImageFit::Fill,
+            f64::from(slot.zoom),
+            (f64::from(slot.pan_x), f64::from(slot.pan_y)),
+        )
+        .draw_rect;
+        Some(Rect::from_min_size(
+            Pos2::new(d.x_mm as f32, d.y_mm as f32),
+            Vec2::new(d.width_mm as f32, d.height_mm as f32),
+        ))
     }
 
     /// Whether the photo in `slot` overflows its on-screen frame `frame_px` horizontally /
@@ -2383,9 +2413,9 @@ impl LumaZineApp {
                 draw_dashed_rect(
                     p,
                     add_rect.shrink(3.0),
+                    Stroke::new(1.2_f32, t.field_border),
                     6.0,
                     4.0,
-                    Stroke::new(1.2_f32, t.field_border),
                 );
                 p.text(
                     add_rect.center(),
@@ -2578,14 +2608,7 @@ impl LumaZineApp {
                     let is_center = self.session.project.is_center_spread(self.active_spread);
                     let spine_x = canvas_rect.center().x;
                     let spine_col = if is_center { t.success } else { t.warning };
-                    draw_dashed_line(
-                        &painter,
-                        Pos2::new(spine_x, canvas_rect.top()),
-                        Pos2::new(spine_x, canvas_rect.bottom()),
-                        6.0,
-                        4.0,
-                        Stroke::new(1.5_f32, spine_col),
-                    );
+                    draw_dashed_line(&painter, Pos2::new(spine_x, canvas_rect.top()), Pos2::new(spine_x, canvas_rect.bottom()), Stroke::new(1.5_f32, spine_col), 6.0, 4.0);
 
                     if self.show_grid_lines {
                         draw_spread_grid_overlay(
@@ -2797,7 +2820,20 @@ impl LumaZineApp {
                                 draw_move_handle(&painter, move_handle_rect(r, canvas_rect), hover_pos);
                             } else if self.show_slot_guides || is_empty || is_hovered {
                                 let col = if is_hovered { t.accent } else { t.text_dim };
-                                draw_dashed_rect(&painter, r, 6.0, 4.0, Stroke::new(1.1_f32, col));
+                                // The guide lies under the photo (covered edges are left out);
+                                // on hover the whole frame is shown to identify it.
+                                let image_r = slot_opt
+                                    .as_ref()
+                                    .filter(|_| !is_hovered)
+                                    .and_then(|sl| self.slot_image_screen_rect(sl, r));
+                                draw_frame_guide(
+                                    &painter,
+                                    r,
+                                    image_r,
+                                    Stroke::new(1.1_f32, col),
+                                    6.0,
+                                    4.0,
+                                );
                                 if is_empty {
                                     painter.text(
                                         r.center(),
@@ -3079,13 +3115,7 @@ impl LumaZineApp {
                                     } else {
                                         TEXT_FRAME_COLOR.gamma_multiply(0.7)
                                     };
-                                    draw_dashed_rect(
-                                        &painter,
-                                        r,
-                                        3.0,
-                                        3.0,
-                                        Stroke::new(1.2_f32, frame_col),
-                                    );
+                                    draw_dashed_rect(&painter, r, Stroke::new(1.2_f32, frame_col), 3.0, 3.0);
                                     // Crisp "T" pill badge in top-left corner of text frame
                                     let badge_rect = Rect::from_min_size(
                                         Pos2::new(r.left(), (r.top() - 15.0).max(canvas_rect.top())),
@@ -4942,9 +4972,9 @@ fn draw_spread_grid_overlay(
                                 painter,
                                 Pos2::new(x, page_box.top()),
                                 Pos2::new(x, page_box.bottom()),
+                                st,
                                 4.0,
                                 3.0,
-                                st,
                             );
                             prev_x = Some(x);
                         }
@@ -4961,9 +4991,9 @@ fn draw_spread_grid_overlay(
                                 painter,
                                 Pos2::new(page_box.left(), y),
                                 Pos2::new(page_box.right(), y),
+                                st,
                                 4.0,
                                 3.0,
-                                st,
                             );
                             prev_y = Some(y);
                         }
@@ -5004,7 +5034,7 @@ fn draw_slot_guides_toolbar_button(ui: &mut Ui, tokens: &Tokens, active: bool) -
         StrokeKind::Middle,
     );
     let inner = rect.shrink2(Vec2::new(6.0, 5.0));
-    draw_dashed_rect(p, inner, 3.0, 2.0, Stroke::new(1.3_f32, fg));
+    draw_dashed_rect(p, inner, Stroke::new(1.3_f32, fg), 3.0, 2.0);
     resp
 }
 
@@ -5054,64 +5084,6 @@ fn draw_rulers_toolbar_button(ui: &mut Ui, tokens: &Tokens, active: bool) -> egu
         );
     }
     resp
-}
-
-fn draw_dashed_line(
-    painter: &egui::Painter,
-    a: Pos2,
-    b: Pos2,
-    dash: f32,
-    gap: f32,
-    stroke: Stroke,
-) {
-    let diff = b - a;
-    let len = diff.length();
-    if len < 0.5 {
-        return;
-    }
-    let dir = diff / len;
-    let mut dist = 0.0_f32;
-    let step = (dash + gap).max(1.0);
-    while dist < len {
-        let end = (dist + dash).min(len);
-        painter.line_segment([a + dir * dist, a + dir * end], stroke);
-        dist += step;
-    }
-}
-
-fn draw_dashed_rect(painter: &egui::Painter, rect: Rect, dash: f32, gap: f32, stroke: Stroke) {
-    draw_dashed_line(
-        painter,
-        rect.left_top(),
-        rect.right_top(),
-        dash,
-        gap,
-        stroke,
-    );
-    draw_dashed_line(
-        painter,
-        rect.right_top(),
-        rect.right_bottom(),
-        dash,
-        gap,
-        stroke,
-    );
-    draw_dashed_line(
-        painter,
-        rect.right_bottom(),
-        rect.left_bottom(),
-        dash,
-        gap,
-        stroke,
-    );
-    draw_dashed_line(
-        painter,
-        rect.left_bottom(),
-        rect.left_top(),
-        dash,
-        gap,
-        stroke,
-    );
 }
 
 fn draw_mm_rulers(
