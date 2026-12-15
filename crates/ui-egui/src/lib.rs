@@ -142,8 +142,9 @@ struct UserSettings {
     default_image_fit: ImageFit,
     #[serde(default)]
     grid_view_style: GridViewStyle,
+    /// Theme as [`ThemeKind::settings_key`] (language-independent, same as LumaPrint).
     #[serde(default)]
-    theme_label: Option<String>,
+    ui_theme: Option<String>,
     #[serde(default = "default_ui_scale")]
     ui_scale: f32,
     #[serde(default)]
@@ -159,7 +160,7 @@ impl Default for UserSettings {
         Self {
             default_image_fit: ImageFit::Fit,
             grid_view_style: GridViewStyle::Blocks,
-            theme_label: None,
+            ui_theme: None,
             ui_scale: 1.0,
             lang: None,
         }
@@ -315,9 +316,9 @@ impl LumaZineApp {
         let mut session = ZineSession::new(project);
         session.refresh_printers();
         let theme_kind = saved
-            .theme_label
+            .ui_theme
             .as_deref()
-            .and_then(|lbl| ThemeKind::ALL.iter().copied().find(|tk| tk.label() == lbl))
+            .and_then(ThemeKind::from_settings_key)
             .unwrap_or_default();
         let ui_scale = saved.ui_scale.clamp(0.85, 1.35);
         let tokens = Tokens::for_kind(theme_kind);
@@ -375,7 +376,7 @@ impl LumaZineApp {
         let settings = UserSettings {
             default_image_fit: self.default_image_fit,
             grid_view_style: self.grid_view_style,
-            theme_label: Some(self.theme_kind.label().to_string()),
+            ui_theme: Some(self.theme_kind.settings_key()),
             ui_scale: self.ui_scale,
             lang: self.lang_override.map(|l| l.code().to_string()),
         };
@@ -5548,7 +5549,7 @@ mod tests {
         let s = UserSettings {
             default_image_fit: ImageFit::Fill,
             grid_view_style: GridViewStyle::DashedLines,
-            theme_label: Some("Pro Dark".to_string()),
+            ui_theme: Some(ThemeKind::BreezeDark.settings_key()),
             ui_scale: 1.1,
             lang: Some("de".to_string()),
         };
