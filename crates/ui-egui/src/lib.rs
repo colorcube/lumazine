@@ -32,13 +32,13 @@ use lumaprint_geom::{
 use lumaprint_i18n::{Language, set_language};
 use lumaprint_ui_kit::{
     CanvasActionIcon, DockGeometry, DockInfo, DockLayout, DockOutput, DockPanel, DockSide,
-    FilmstripPosition, PageListPosition, PoolAction, PoolConfig, PoolEntry, ResizeHandle,
-    SELECTION_COLOR, SELECTION_HANDLE_FILL, add_length_drag, add_length_slider, bottom_dock,
-    build_thumbnail_color_image, canvas_action_icon, card_frame, dock_section, draw_dashed_line,
-    draw_dashed_rect, draw_frame_guide, draw_resize_handles, draw_selection_frame,
-    draw_sheet_rulers, fmt_mm, hit_test_resize_handles, image_pool, left_dock, locale_slider,
-    right_dock_header, rulers_toggle, slot_guides_toggle, sync_wayland_display_space,
-    undo_redo_button,
+    FilmstripPosition, PAGE_CARD_SPACING, PageCard, PageListPosition, PoolAction, PoolConfig,
+    PoolEntry, ResizeHandle, SELECTION_COLOR, SELECTION_HANDLE_FILL, add_length_drag,
+    add_length_slider, bottom_dock, build_thumbnail_color_image, canvas_action_icon, card_frame,
+    dock_section, draw_dashed_line, draw_dashed_rect, draw_frame_guide, draw_resize_handles,
+    draw_selection_frame, draw_sheet_rulers, fmt_mm, hit_test_resize_handles, image_pool,
+    left_dock, locale_slider, page_card_size, paint_add_card, paint_page_card, right_dock_header,
+    rulers_toggle, slot_guides_toggle, sync_wayland_display_space, undo_redo_button,
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
@@ -1781,36 +1781,61 @@ impl LumaZineApp {
     // -------------------------------------------------------------------------
 
     fn draw_page_list_contents(&mut self, ui: &mut Ui, is_horizontal: bool) {
+        if is_horizontal {
+            // Bottom dock: page count and buttons stacked at the left, cards to the right,
+            // so the cards keep the full dock height.
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    self.draw_page_count_controls(ui);
+                });
+                ui.separator();
+                self.draw_page_cards(ui, true);
+            });
+        } else {
+            ui.horizontal_wrapped(|ui| self.draw_page_count_controls(ui));
+            self.draw_page_cards(ui, false);
+        }
+    }
+
+    /// Page count and the +4/-4 buttons (a zine grows by one folded sheet = 4 pages).
+    fn draw_page_count_controls(&mut self, ui: &mut Ui) {
         let t = self.tokens;
-        // Page count and the +4/-4 buttons (a zine grows by one folded sheet = 4 pages).
-        ui.horizontal(|ui| {
-            let pages = self.session.project.page_count;
-            ui.label(
-                RichText::new(format!(
-                    "{pages} {} ({} {})",
-                    tr!("pages"),
-                    pages / 4,
-                    tr!("sheets")
-                ))
-                .color(t.text_dim),
-            );
-            if ui.small_button(tr!("+4 Pages")).clicked() {
-                self.run_cmd(ZineCommand::AddPages4);
-            }
-            if ui
-                .add_enabled(pages >= 8, egui::Button::new(tr!("-4 Pages")).small())
-                .clicked()
-            {
-                self.run_cmd(ZineCommand::RemovePages4);
-            }
-        });
+        let pages = self.session.project.page_count;
+        ui.label(
+            RichText::new(format!(
+                "{pages} {} ({} {})",
+                tr!("pages"),
+                pages / 4,
+                tr!("sheets")
+            ))
+            .small()
+            .color(t.text_dim),
+        );
+        if ui.small_button(tr!("+4 Pages")).clicked() {
+            self.run_cmd(ZineCommand::AddPages4);
+        }
+        if ui
+            .add_enabled(pages >= 8, egui::Button::new(tr!("-4 Pages")).small())
+            .clicked()
+        {
+            self.run_cmd(ZineCommand::RemovePages4);
+        }
+    }
+
+    fn draw_page_cards(&mut self, ui: &mut Ui, is_horizontal: bool) {
+        let t = self.tokens;
         let spread_count = self.session.project.spreads.len();
         let center_idx = self.session.project.center_spread_index();
-        let card_size = if is_horizontal {
-            Vec2::new(132.0, 92.0)
-        } else {
-            Vec2::new((ui.available_width() - 8.0).max(160.0), 96.0)
-        };
+        // Spread thumbnails are about as wide as two pages side by side.
+        let spread_aspect = self
+            .spread_thumb_textures
+            .values()
+            .next()
+            .map(|tex| tex.size_vec2())
+            .filter(|sz| sz.y > 0.0)
+            .map_or(1.4, |sz| sz.x / sz.y);
+        let card_size = page_card_size(ui.available_size(), is_horizontal, spread_aspect);
 
         let scroll = if is_horizontal {
             egui::ScrollArea::horizontal().drag_to_scroll(false)
@@ -1825,60 +1850,6 @@ impl LumaZineApp {
                         this.active_spread == idx && this.canvas_mode == CanvasMode::SpreadEditor;
                     let (card_rect, card_resp) = ui.allocate_exact_size(card_size, Sense::click());
                     this.last_page_card_rects.push((idx, card_rect));
-
-                    let p = ui.painter();
-                    let bg = if is_active {
-                        t.accent.gamma_multiply(0.22)
-                    } else if card_resp.hovered() {
-                        t.hover
-                    } else {
-                        t.field
-                    };
-                    p.rect_filled(card_rect, CornerRadius::same(4), bg);
-                    let border = if is_active {
-                        Stroke::new(2.0_f32, t.accent)
-                    } else if idx == center_idx {
-                        Stroke::new(1.2_f32, t.success)
-                    } else {
-                        Stroke::new(1.0_f32, t.field_border)
-                    };
-                    p.rect_stroke(card_rect, CornerRadius::same(4), border, StrokeKind::Middle);
-
-                    // Miniature rendered spread thumbnail inside card (matching LumaPrint!)
-                    let thumb_box = Rect::from_min_max(
-                        Pos2::new(card_rect.min.x + 8.0, card_rect.min.y + 5.0),
-                        Pos2::new(card_rect.max.x - 8.0, card_rect.max.y - 22.0),
-                    );
-                    if let Some(tex) = this.spread_thumb_textures.get(&idx) {
-                        let sz = tex.size_vec2().max(Vec2::splat(1.0));
-                        let sc = (thumb_box.width() / sz.x).min(thumb_box.height() / sz.y);
-                        let r = Rect::from_center_size(thumb_box.center(), sz * sc);
-                        p.image(
-                            tex.id(),
-                            r,
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
-                        p.rect_stroke(
-                            r,
-                            CornerRadius::ZERO,
-                            Stroke::new(1.0_f32, t.field_border),
-                            StrokeKind::Middle,
-                        );
-                        // Subtle center fold hairline inside thumbnail
-                        p.line_segment(
-                            [
-                                Pos2::new(r.center().x, r.top()),
-                                Pos2::new(r.center().x, r.bottom()),
-                            ],
-                            Stroke::new(
-                                0.8_f32,
-                                Color32::from_rgba_unmultiplied(120, 120, 120, 130),
-                            ),
-                        );
-                    } else {
-                        p.rect_filled(thumb_box, CornerRadius::ZERO, Color32::WHITE);
-                    }
 
                     let spread = &this.session.project.spreads[idx];
                     let filled = spread
@@ -1905,12 +1876,23 @@ impl LumaZineApp {
                             spread.left_page_number, spread.right_page_number
                         )
                     };
-                    p.text(
-                        Pos2::new(card_rect.center().x, card_rect.max.y - 10.0),
-                        Align2::CENTER_CENTER,
-                        caption,
-                        FontId::proportional(10.5),
-                        if is_active { t.accent } else { t.text },
+                    let thumb = this
+                        .spread_thumb_textures
+                        .get(&idx)
+                        .map(|tex| (tex.id(), tex.size_vec2()));
+                    let p = ui.painter();
+                    paint_page_card(
+                        p,
+                        &t,
+                        card_rect,
+                        &PageCard {
+                            thumb,
+                            caption: &caption,
+                            active: is_active,
+                            hovered: card_resp.hovered(),
+                            marked: (idx == center_idx).then_some(t.success),
+                            fold_line: true,
+                        },
                     );
 
                     // Drag hover highlight when dragging a pool photo over a spread card
@@ -1938,22 +1920,7 @@ impl LumaZineApp {
 
                 // Dashed "+ 4 Seiten" tile at the end (matching LumaPrint's "+ Neuer Bogen" card)
                 let (add_rect, add_resp) = ui.allocate_exact_size(card_size, Sense::click());
-                let p = ui.painter();
-                p.rect_filled(add_rect, CornerRadius::same(4), t.field.gamma_multiply(0.6));
-                draw_dashed_rect(
-                    p,
-                    add_rect.shrink(3.0),
-                    Stroke::new(1.2_f32, t.field_border),
-                    6.0,
-                    4.0,
-                );
-                p.text(
-                    add_rect.center(),
-                    Align2::CENTER_CENTER,
-                    tr!("+ 4\nPages"),
-                    FontId::proportional(11.5),
-                    t.text_dim,
-                );
+                paint_add_card(ui.painter(), &t, add_rect, tr!("+ 4\nPages"));
                 if add_resp
                     .on_hover_text(tr!("Add 4 new pages (1 sheet)"))
                     .clicked()
@@ -1964,12 +1931,12 @@ impl LumaZineApp {
 
             if is_horizontal {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.spacing_mut().item_spacing.x = PAGE_CARD_SPACING;
                     paint_all(ui, self);
                 });
             } else {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.spacing_mut().item_spacing.y = PAGE_CARD_SPACING - 2.0;
                     paint_all(ui, self);
                 });
             }
