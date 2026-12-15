@@ -36,6 +36,7 @@ lumaprint-cms = { path = "../LumaPrint/crates/cms" }
 lumaprint-codecs = { path = "../LumaPrint/crates/codecs" }
 lumaprint-cups = { path = "../LumaPrint/crates/cups" }
 lumaprint-ipp = { path = "../LumaPrint/crates/ipp" }
+lumaprint-ui-kit = { path = "../LumaPrint/crates/ui-kit" }
 
 # Internal LumaZine crates (L1 -> L6)
 lumazine-doc = { path = "crates/doc" }

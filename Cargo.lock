@@ -1748,6 +1748,16 @@ name = "lumaprint-i18n"
 version = "0.1.4"
 
 [[package]]
+name = "lumaprint-ui-kit"
+version = "0.1.4"
+dependencies = [
+ "egui",
+ "lumaprint-geom",
+ "lumaprint-i18n",
+ "serde",
+]
+
+[[package]]
 name = "lumazine"
 version = "0.1.0"
 dependencies = [
@@ -1846,6 +1856,7 @@ dependencies = [
  "lumaprint-cups",
  "lumaprint-geom",
  "lumaprint-i18n",
+ "lumaprint-ui-kit",
  "lumazine-doc",
  "lumazine-engine",
  "lumazine-grid",

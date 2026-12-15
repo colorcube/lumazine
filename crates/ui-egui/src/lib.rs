@@ -16,7 +16,7 @@
 )]
 
 pub mod i18n;
-pub mod theme;
+pub use lumaprint_ui_kit::theme;
 
 use egui::{
     Align2, Color32, ColorImage, Context, CornerRadius, FontId, Key, Pos2, Rect, RichText, Sense,
@@ -25,7 +25,7 @@ use egui::{
 use i18n::UiLang;
 use lumaprint_cms::{IccProfile, RenderingIntent, ViewingLight};
 use lumaprint_color::ImageBuffer16;
-use lumaprint_geom::{SizeMm, pt_to_mm};
+use lumaprint_geom::{DisplayUnit, SizeMm, pt_to_mm};
 use lumazine_doc::{
     AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, MarkMode, PaperProfile,
     SlotId, TextAlign, TextSlotRole, ZineGeometry, ZineProject,
@@ -41,9 +41,13 @@ use lumazine_impose::{
 use lumazine_render::render_sheet_side_16bit;
 use std::collections::HashMap;
 use std::path::PathBuf;
-pub use theme::{
+pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
 };
+use lumaprint_ui_kit::{add_length_drag, add_length_slider, fmt_mm, locale_slider};
+
+/// LumaZine edits lengths in millimetres only (no unit setting yet).
+const MM: DisplayUnit = DisplayUnit::Mm;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CanvasMode {
@@ -3734,10 +3738,10 @@ impl LumaZineApp {
                 if !fit.fits_on_sheet {
                     ui.label(
                         RichText::new(format!(
-                            "⚠ {}: +{:.1}×+{:.1} mm",
+                            "⚠ {}: +{}×+{} mm",
                             lang.t("Zu groß für Bogen", "Exceeds sheet"),
-                            fit.missing_width_mm,
-                            fit.missing_height_mm
+                            fmt_mm(fit.missing_width_mm),
+                            fmt_mm(fit.missing_height_mm)
                         ))
                         .small()
                         .color(t.danger),
@@ -4000,26 +4004,26 @@ impl LumaZineApp {
         egui::Grid::new("geom_grid").num_columns(2).show(ui, |ui| {
             ui.label(lang.t("1. Druckbogen:", "1. Sheet:"));
             ui.horizontal(|ui| {
-                changed |= ui.add(egui::DragValue::new(&mut geom.sheet_size.width_mm).range(100.0..=1000.0).speed(0.5)).changed();
+                changed |= add_length_drag(ui, &mut geom.sheet_size.width_mm, 100.0..=1000.0, 0.5, "", MM).changed();
                 ui.label("×");
-                changed |= ui.add(egui::DragValue::new(&mut geom.sheet_size.height_mm).range(100.0..=1000.0).speed(0.5).suffix(" mm")).changed();
+                changed |= add_length_drag(ui, &mut geom.sheet_size.height_mm, 100.0..=1000.0, 0.5, "", MM).changed();
             });
             ui.end_row();
 
             ui.label(lang.t("2. Endformat:", "2. Trim:"));
             ui.horizontal(|ui| {
-                changed |= ui.add(egui::DragValue::new(&mut geom.trim_size.width_mm).range(50.0..=500.0).speed(0.5)).changed();
+                changed |= add_length_drag(ui, &mut geom.trim_size.width_mm, 50.0..=500.0, 0.5, "", MM).changed();
                 ui.label("×");
-                changed |= ui.add(egui::DragValue::new(&mut geom.trim_size.height_mm).range(50.0..=500.0).speed(0.5).suffix(" mm")).changed();
+                changed |= add_length_drag(ui, &mut geom.trim_size.height_mm, 50.0..=500.0, 0.5, "", MM).changed();
             });
             ui.end_row();
 
             ui.label(lang.t("3. Anschnitt:", "3. Bleed:"));
-            changed |= ui.add(egui::DragValue::new(&mut geom.bleed_mm).range(0.0..=15.0).speed(0.25).suffix(" mm")).changed();
+            changed |= add_length_drag(ui, &mut geom.bleed_mm, 0.0..=15.0, 0.25, "", MM).changed();
             ui.end_row();
 
             ui.label(lang.t("Drucker-Rand:", "Printer margin:"));
-            changed |= ui.add(egui::DragValue::new(&mut geom.printer_margin_mm).range(0.0..=20.0).speed(0.25).suffix(" mm")).changed();
+            changed |= add_length_drag(ui, &mut geom.printer_margin_mm, 0.0..=20.0, 0.25, "", MM).changed();
             ui.end_row();
         });
         if changed {
@@ -4037,10 +4041,10 @@ impl LumaZineApp {
                 );
                 ui.label(
                     RichText::new(format!(
-                        "{}: X = {:.1} mm | Y = {:.1} mm",
+                        "{}: X = {} mm | Y = {} mm",
                         lang.t("Freier Rand", "Free margin"),
-                        fit.free_margin_x_mm,
-                        fit.free_margin_y_mm
+                        fmt_mm(fit.free_margin_x_mm),
+                        fmt_mm(fit.free_margin_y_mm)
                     ))
                     .small()
                     .color(t.text_dim),
@@ -4048,10 +4052,10 @@ impl LumaZineApp {
             } else {
                 ui.label(
                     RichText::new(format!(
-                        "⚠ {}: B +{:.1} mm, H +{:.1} mm",
+                        "⚠ {}: B +{} mm, H +{} mm",
                         lang.t("Zu groß für Bogen", "Exceeds sheet"),
-                        fit.missing_width_mm,
-                        fit.missing_height_mm
+                        fmt_mm(fit.missing_width_mm),
+                        fmt_mm(fit.missing_height_mm)
                     ))
                     .color(t.danger)
                     .strong(),
@@ -4130,19 +4134,19 @@ impl LumaZineApp {
         let mut changed = false;
         egui::Grid::new("margins_grid").num_columns(2).show(ui, |ui| {
             ui.label(lang.t("Außenrand:", "Outer:"));
-            changed |= ui.add(egui::Slider::new(&mut m.outer_mm, 0.0..=40.0).suffix(" mm")).changed();
+            changed |= add_length_slider(ui, &mut m.outer_mm, 0.0..=40.0, MM).changed();
             ui.end_row();
             ui.label(lang.t("Bundsteg:", "Gutter:"));
-            changed |= ui.add(egui::Slider::new(&mut m.inner_gutter_mm, 0.0..=40.0).suffix(" mm")).changed();
+            changed |= add_length_slider(ui, &mut m.inner_gutter_mm, 0.0..=40.0, MM).changed();
             ui.end_row();
             ui.label(lang.t("Oben:", "Top:"));
-            changed |= ui.add(egui::Slider::new(&mut m.top_mm, 0.0..=40.0).suffix(" mm")).changed();
+            changed |= add_length_slider(ui, &mut m.top_mm, 0.0..=40.0, MM).changed();
             ui.end_row();
             ui.label(lang.t("Unten:", "Bottom:"));
-            changed |= ui.add(egui::Slider::new(&mut m.bottom_mm, 0.0..=50.0).suffix(" mm")).changed();
+            changed |= add_length_slider(ui, &mut m.bottom_mm, 0.0..=50.0, MM).changed();
             ui.end_row();
             ui.label(lang.t("Abstand:", "Gap:"));
-            changed |= ui.add(egui::Slider::new(&mut m.cell_gap_mm, 0.0..=15.0).suffix(" mm")).changed();
+            changed |= add_length_slider(ui, &mut m.cell_gap_mm, 0.0..=15.0, MM).changed();
             ui.end_row();
         });
         if changed {
@@ -4267,9 +4271,9 @@ impl LumaZineApp {
                 let mut pan_x = slot.pan_x;
                 let mut pan_y = slot.pan_y;
                 let mut crop_changed = false;
-                crop_changed |= ui.add(egui::Slider::new(&mut zoom, 1.0..=4.0).text("Zoom")).changed();
-                crop_changed |= ui.add(egui::Slider::new(&mut pan_x, -1.0..=1.0).text("Pan X")).changed();
-                crop_changed |= ui.add(egui::Slider::new(&mut pan_y, -1.0..=1.0).text("Pan Y")).changed();
+                crop_changed |= ui.add(locale_slider(&mut zoom, 1.0..=4.0).text("Zoom")).changed();
+                crop_changed |= ui.add(locale_slider(&mut pan_x, -1.0..=1.0).text("Pan X")).changed();
+                crop_changed |= ui.add(locale_slider(&mut pan_y, -1.0..=1.0).text("Pan Y")).changed();
                 if crop_changed {
                     self.run_cmd(ZineCommand::UpdateSlotCrop {
                         spread_index: self.active_spread,
@@ -4449,8 +4453,8 @@ impl LumaZineApp {
         let mut off_changed = false;
         ui.horizontal(|ui| {
             ui.label(lang.t("Duplex-Versatz:", "Duplex offset:"));
-            off_changed |= ui.add(egui::DragValue::new(&mut dx).range(-10.0..=10.0).speed(0.1).prefix("X ").suffix(" mm")).changed();
-            off_changed |= ui.add(egui::DragValue::new(&mut dy).range(-10.0..=10.0).speed(0.1).prefix("Y ").suffix(" mm")).changed();
+            off_changed |= add_length_drag(ui, &mut dx, -10.0..=10.0, 0.1, "X ", MM).changed();
+            off_changed |= add_length_drag(ui, &mut dy, -10.0..=10.0, 0.1, "Y ", MM).changed();
         });
         if off_changed {
             self.run_cmd(ZineCommand::SetDuplexOffset { dx_mm: dx, dy_mm: dy });
