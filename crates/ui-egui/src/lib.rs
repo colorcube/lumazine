@@ -30,14 +30,15 @@ use lumaprint_geom::{
     place_image_in_frame, pt_to_mm,
 };
 use lumaprint_i18n::{Language, set_language};
+use lumaprint_ui_kit::{
+    CanvasActionIcon, ResizeHandle, SELECTION_COLOR, SELECTION_HANDLE_FILL, add_length_drag,
+    add_length_slider, build_thumbnail_color_image, canvas_action_icon, card_frame, dock_section,
+    draw_dashed_line, draw_dashed_rect, draw_frame_guide, draw_resize_handles,
+    draw_selection_frame, draw_sheet_rulers, fmt_mm, hit_test_resize_handles, locale_slider,
+    rulers_toggle, slot_guides_toggle, sync_wayland_display_space, undo_redo_button,
+};
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
-};
-use lumaprint_ui_kit::{
-    ResizeHandle, SELECTION_COLOR, SELECTION_HANDLE_FILL, add_length_drag, add_length_slider,
-    build_thumbnail_color_image, draw_dashed_line, draw_dashed_rect, draw_frame_guide,
-    draw_resize_handles, draw_selection_frame, fmt_mm, hit_test_resize_handles, locale_slider,
-    sync_wayland_display_space,
 };
 use lumazine_doc::{
     AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode,
@@ -1440,7 +1441,7 @@ impl LumaZineApp {
 
                 // Row B: LumaPrint-style Global Toolbar
                 ui.horizontal_wrapped(|ui| {
-                    if draw_undo_redo_button(ui, &t, true, self.session.can_undo())
+                    if undo_redo_button(ui, &t, true, self.session.can_undo())
                         .on_hover_text(tr!("Undo (Ctrl+Z)"))
                         .clicked()
                     {
@@ -1448,7 +1449,7 @@ impl LumaZineApp {
                         self.mark_all_previews_dirty();
                         self.clamp_indices();
                     }
-                    if draw_undo_redo_button(ui, &t, false, self.session.can_redo())
+                    if undo_redo_button(ui, &t, false, self.session.can_redo())
                         .on_hover_text(tr!("Redo (Ctrl+Y)"))
                         .clicked()
                     {
@@ -1486,7 +1487,7 @@ impl LumaZineApp {
                         self.preview_dirty = true;
                     }
 
-                    if draw_slot_guides_toolbar_button(ui, &t, self.show_slot_guides)
+                    if slot_guides_toggle(ui, &t, self.show_slot_guides)
                         .on_hover_text(tr!("Show slot frames (Ctrl+G)"))
                         .clicked()
                     {
@@ -1500,7 +1501,7 @@ impl LumaZineApp {
                     {
                         self.show_grid_lines = !self.show_grid_lines;
                     }
-                    if draw_rulers_toolbar_button(ui, &t, self.show_rulers)
+                    if rulers_toggle(ui, &t, self.show_rulers)
                         .on_hover_text(tr!("Show rulers (Ctrl+R)"))
                         .clicked()
                     {
@@ -2548,7 +2549,8 @@ impl LumaZineApp {
                 ui.add_space(4.0);
 
                 let avail = ui.available_size();
-                let ruler_px = if self.show_rulers { 22.0 } else { 0.0 };
+                // Room for the rulers and their labels left of / above the sheet.
+                let ruler_px = if self.show_rulers { 30.0 } else { 0.0 };
                 let (phys_w, phys_h) = match self.canvas_mode {
                     CanvasMode::SpreadEditor => {
                         let s = self.session.project.geometry.spread_size();
@@ -2601,7 +2603,7 @@ impl LumaZineApp {
                 );
 
                 if self.show_rulers {
-                    draw_mm_rulers(&painter, resp.rect, canvas_rect, phys_w, phys_h, scale, &t);
+                    draw_sheet_rulers(&painter, &t, canvas_rect, (phys_w, phys_h), scale, MM);
                 }
 
                 if self.canvas_mode == CanvasMode::SpreadEditor {
@@ -3509,7 +3511,7 @@ impl LumaZineApp {
             let is_flip_h = active_slot.as_ref().is_some_and(|s| s.flip_horizontal);
             let is_flip_v = active_slot.as_ref().is_some_and(|s| s.flip_vertical);
 
-            if draw_frameless_canvas_icon(ui, &t, CanvasActionIcon::FitSlot, enabled, is_fit)
+            if canvas_action_icon(ui, &t, CanvasActionIcon::FitSlot, enabled, is_fit)
                 .on_hover_text(tr!("Fit image (entire image visible in slot)"))
                 .clicked()
             {
@@ -3528,7 +3530,7 @@ impl LumaZineApp {
                 }
             }
 
-            if draw_frameless_canvas_icon(ui, &t, CanvasActionIcon::FillSlot, enabled, is_fill)
+            if canvas_action_icon(ui, &t, CanvasActionIcon::FillSlot, enabled, is_fill)
                 .on_hover_text(tr!("Fill area (fill the slot completely)"))
                 .clicked()
             {
@@ -3549,7 +3551,7 @@ impl LumaZineApp {
 
             ui.separator();
 
-            if draw_frameless_canvas_icon(ui, &t, CanvasActionIcon::RotateLeft, enabled, false)
+            if canvas_action_icon(ui, &t, CanvasActionIcon::RotateLeft, enabled, false)
                 .on_hover_text(tr!("Rotate 90° left (-90°)"))
                 .clicked()
             {
@@ -3568,7 +3570,7 @@ impl LumaZineApp {
                 }
             }
 
-            if draw_frameless_canvas_icon(ui, &t, CanvasActionIcon::RotateRight, enabled, false)
+            if canvas_action_icon(ui, &t, CanvasActionIcon::RotateRight, enabled, false)
                 .on_hover_text(tr!("Rotate 90° right (+90°)"))
                 .clicked()
             {
@@ -3587,15 +3589,9 @@ impl LumaZineApp {
                 }
             }
 
-            if draw_frameless_canvas_icon(
-                ui,
-                &t,
-                CanvasActionIcon::FlipHorizontal,
-                enabled,
-                is_flip_h,
-            )
-            .on_hover_text(tr!("Flip horizontally"))
-            .clicked()
+            if canvas_action_icon(ui, &t, CanvasActionIcon::FlipHorizontal, enabled, is_flip_h)
+                .on_hover_text(tr!("Flip horizontally"))
+                .clicked()
             {
                 if let Some(s) = active_slot.as_ref() {
                     self.run_cmd(ZineCommand::UpdateSlotCrop {
@@ -3612,15 +3608,9 @@ impl LumaZineApp {
                 }
             }
 
-            if draw_frameless_canvas_icon(
-                ui,
-                &t,
-                CanvasActionIcon::FlipVertical,
-                enabled,
-                is_flip_v,
-            )
-            .on_hover_text(tr!("Flip vertically"))
-            .clicked()
+            if canvas_action_icon(ui, &t, CanvasActionIcon::FlipVertical, enabled, is_flip_v)
+                .on_hover_text(tr!("Flip vertically"))
+                .clicked()
             {
                 if let Some(s) = active_slot.as_ref() {
                     self.run_cmd(ZineCommand::UpdateSlotCrop {
@@ -3639,7 +3629,7 @@ impl LumaZineApp {
 
             ui.separator();
 
-            if draw_frameless_canvas_icon(ui, &t, CanvasActionIcon::RemoveFromSlot, enabled, false)
+            if canvas_action_icon(ui, &t, CanvasActionIcon::RemoveFromSlot, enabled, false)
                 .on_hover_text(tr!("Remove image from this slot (stays in the pool)"))
                 .clicked()
             {
@@ -3834,21 +3824,16 @@ impl LumaZineApp {
         add_body: impl FnOnce(&mut Self, &mut Ui),
     ) {
         let t = self.tokens;
-        ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new(title).strong().color(t.text))
-            .id_salt(("zine_dock_section", id_salt))
-            .default_open(default_open)
-            .show_unindented(ui, |ui| {
-                ui.add_space(6.0);
-                add_body(self, ui);
-            });
-        if with_separator {
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(4.0);
-        } else {
-            ui.add_space(6.0);
-        }
+        dock_section(
+            ui,
+            &t,
+            id_salt,
+            title,
+            default_open,
+            None,
+            with_separator,
+            |ui| add_body(self, ui),
+        );
     }
 
     fn ui_section_format(&mut self, ui: &mut Ui) {
@@ -4004,7 +3989,7 @@ impl LumaZineApp {
 
         let fit = self.session.project.sheet_fit_report();
         ui.add_space(4.0);
-        studio_card_frame(&t).show(ui, |ui| {
+        card_frame(&t).show(ui, |ui| {
             if fit.fits_on_sheet {
                 ui.label(
                     RichText::new(tr!("✓ Fits on physical sheet"))
@@ -4316,7 +4301,7 @@ impl LumaZineApp {
                     .color(TEXT_FRAME_COLOR),
             );
             for ts in text_slots {
-                studio_card_frame(&t).show(ui, |ui| {
+                card_frame(&t).show(ui, |ui| {
                     let mut visible = ts.visible;
                     let mut text = ts.text.clone();
                     let mut changed = false;
@@ -4533,7 +4518,7 @@ impl LumaZineApp {
         }
 
         ui.add_space(6.0);
-        studio_card_frame(&t).show(ui, |ui| {
+        card_frame(&t).show(ui, |ui| {
             ui.label(
                 RichText::new(tr!("Print-on-Demand PDF Export"))
                     .strong()
@@ -4581,277 +4566,6 @@ impl eframe::App for LumaZineApp {
 // =============================================================================
 // LumaPrint-matched Visual Helpers
 // =============================================================================
-
-fn studio_card_frame(t: &Tokens) -> egui::Frame {
-    egui::Frame::new()
-        .fill(t.card)
-        .stroke(Stroke::new(1.0_f32, t.card_border))
-        .corner_radius(CornerRadius::same(t.radius))
-        .inner_margin(egui::Margin::same(8))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CanvasActionIcon {
-    FitSlot,
-    FillSlot,
-    RotateLeft,
-    RotateRight,
-    FlipHorizontal,
-    FlipVertical,
-    RemoveFromSlot,
-}
-
-/// Paints a 32×32 frameless vector action icon ported 1:1 from `LumaPrint` for the top canvas action strip.
-fn draw_frameless_canvas_icon(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    icon: CanvasActionIcon,
-    enabled: bool,
-    active: bool,
-) -> egui::Response {
-    let size = Vec2::new(32.0, 32.0);
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, resp) = ui.allocate_exact_size(size, sense);
-    let resp = if enabled {
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        resp
-    };
-
-    let fg = if !enabled {
-        tokens.text_faint.gamma_multiply(0.55)
-    } else if icon == CanvasActionIcon::RemoveFromSlot && resp.hovered() {
-        Color32::from_rgb(255, 95, 95)
-    } else if resp.is_pointer_button_down_on() {
-        Color32::WHITE
-    } else if resp.hovered() {
-        Color32::from_rgb(110, 205, 255)
-    } else if active {
-        tokens.accent
-    } else {
-        tokens.text
-    };
-
-    let p = ui.painter();
-    let c = rect.center();
-    let stroke = Stroke::new(1.85_f32, fg);
-
-    if active && enabled {
-        p.line_segment(
-            [
-                Pos2::new(rect.min.x + 6.0, rect.max.y - 2.0),
-                Pos2::new(rect.max.x - 6.0, rect.max.y - 2.0),
-            ],
-            Stroke::new(2.0_f32, tokens.accent),
-        );
-    }
-
-    match icon {
-        CanvasActionIcon::FitSlot => {
-            let outer = Rect::from_center_size(c, Vec2::new(20.0, 15.0));
-            let inner = Rect::from_center_size(c, Vec2::new(11.0, 11.0));
-            p.rect_stroke(outer, CornerRadius::same(2), stroke, StrokeKind::Middle);
-            p.rect_filled(inner, CornerRadius::same(1), fg.gamma_multiply(0.28));
-            p.rect_stroke(inner, CornerRadius::same(1), stroke, StrokeKind::Middle);
-        }
-        CanvasActionIcon::FillSlot => {
-            let outer = Rect::from_center_size(c, Vec2::new(20.0, 15.0));
-            p.rect_filled(outer, CornerRadius::same(2), fg.gamma_multiply(0.28));
-            p.rect_stroke(outer, CornerRadius::same(2), stroke, StrokeKind::Middle);
-            for (sx, sy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let tip = Pos2::new(c.x + sx * 6.8, c.y + sy * 4.6);
-                p.line_segment([Pos2::new(c.x + sx * 2.2, c.y + sy * 1.4), tip], stroke);
-                p.line_segment([tip, Pos2::new(tip.x - sx * 3.0, tip.y)], stroke);
-                p.line_segment([tip, Pos2::new(tip.x, tip.y - sy * 3.0)], stroke);
-            }
-        }
-        CanvasActionIcon::RotateLeft => {
-            let r = 7.8_f32;
-            let pts = [
-                Pos2::new(c.x + r * 0.86, c.y - r * 0.50),
-                Pos2::new(c.x + r * 1.00, c.y),
-                Pos2::new(c.x + r * 0.71, c.y + r * 0.71),
-                Pos2::new(c.x, c.y + r * 1.00),
-                Pos2::new(c.x - r * 0.71, c.y + r * 0.71),
-                Pos2::new(c.x - r * 1.00, c.y),
-                Pos2::new(c.x - r * 0.65, c.y - r * 0.75),
-                Pos2::new(c.x, c.y - r * 0.95),
-            ];
-            for seg in pts.windows(2) {
-                p.line_segment([seg[0], seg[1]], stroke);
-            }
-            let tip = Pos2::new(c.x - r * 0.65, c.y - r * 0.75);
-            p.line_segment([tip, Pos2::new(tip.x + 4.5, tip.y - 1.2)], stroke);
-            p.line_segment([tip, Pos2::new(tip.x + 0.8, tip.y + 4.5)], stroke);
-        }
-        CanvasActionIcon::RotateRight => {
-            let r = 7.8_f32;
-            let pts = [
-                Pos2::new(c.x - r * 0.86, c.y - r * 0.50),
-                Pos2::new(c.x - r * 1.00, c.y),
-                Pos2::new(c.x - r * 0.71, c.y + r * 0.71),
-                Pos2::new(c.x, c.y + r * 1.00),
-                Pos2::new(c.x + r * 0.71, c.y + r * 0.71),
-                Pos2::new(c.x + r * 1.00, c.y),
-                Pos2::new(c.x + r * 0.65, c.y - r * 0.75),
-                Pos2::new(c.x, c.y - r * 0.95),
-            ];
-            for seg in pts.windows(2) {
-                p.line_segment([seg[0], seg[1]], stroke);
-            }
-            let tip = Pos2::new(c.x + r * 0.65, c.y - r * 0.75);
-            p.line_segment([tip, Pos2::new(tip.x - 4.5, tip.y - 1.2)], stroke);
-            p.line_segment([tip, Pos2::new(tip.x - 0.8, tip.y + 4.5)], stroke);
-        }
-        CanvasActionIcon::FlipHorizontal => {
-            p.line_segment(
-                [Pos2::new(c.x, c.y - 8.5), Pos2::new(c.x, c.y + 8.5)],
-                Stroke::new(1.3_f32, fg.gamma_multiply(0.75)),
-            );
-            let l_a = Pos2::new(c.x - 2.5, c.y - 6.0);
-            let l_b = Pos2::new(c.x - 9.0, c.y);
-            let l_c = Pos2::new(c.x - 2.5, c.y + 6.0);
-            p.line_segment([l_a, l_b], stroke);
-            p.line_segment([l_b, l_c], stroke);
-            p.line_segment([l_c, l_a], stroke);
-
-            let r_a = Pos2::new(c.x + 2.5, c.y - 6.0);
-            let r_b = Pos2::new(c.x + 9.0, c.y);
-            let r_c = Pos2::new(c.x + 2.5, c.y + 6.0);
-            p.add(egui::Shape::convex_polygon(
-                vec![r_a, r_b, r_c],
-                fg.gamma_multiply(0.35),
-                stroke,
-            ));
-        }
-        CanvasActionIcon::FlipVertical => {
-            p.line_segment(
-                [Pos2::new(c.x - 8.5, c.y), Pos2::new(c.x + 8.5, c.y)],
-                Stroke::new(1.3_f32, fg.gamma_multiply(0.75)),
-            );
-            let t_a = Pos2::new(c.x - 6.0, c.y - 2.5);
-            let t_b = Pos2::new(c.x, c.y - 9.0);
-            let t_c = Pos2::new(c.x + 6.0, c.y - 2.5);
-            p.line_segment([t_a, t_b], stroke);
-            p.line_segment([t_b, t_c], stroke);
-            p.line_segment([t_c, t_a], stroke);
-
-            let b_a = Pos2::new(c.x - 6.0, c.y + 2.5);
-            let b_b = Pos2::new(c.x, c.y + 9.0);
-            let b_c = Pos2::new(c.x + 6.0, c.y + 2.5);
-            p.add(egui::Shape::convex_polygon(
-                vec![b_a, b_b, b_c],
-                fg.gamma_multiply(0.35),
-                stroke,
-            ));
-        }
-        CanvasActionIcon::RemoveFromSlot => {
-            let box_r = Rect::from_center_size(c, Vec2::new(16.0, 16.0));
-            p.rect_stroke(box_r, CornerRadius::same(2), stroke, StrokeKind::Middle);
-            p.line_segment(
-                [
-                    Pos2::new(c.x - 4.2, c.y - 4.2),
-                    Pos2::new(c.x + 4.2, c.y + 4.2),
-                ],
-                stroke,
-            );
-            p.line_segment(
-                [
-                    Pos2::new(c.x + 4.2, c.y - 4.2),
-                    Pos2::new(c.x - 4.2, c.y + 4.2),
-                ],
-                stroke,
-            );
-        }
-    }
-
-    resp
-}
-
-fn draw_undo_redo_button(
-    ui: &mut Ui,
-    tokens: &Tokens,
-    is_undo: bool,
-    enabled: bool,
-) -> egui::Response {
-    let size = Vec2::new(28.0, 24.0);
-    let sense = if enabled {
-        Sense::click()
-    } else {
-        Sense::hover()
-    };
-    let (rect, resp) = ui.allocate_exact_size(size, sense);
-
-    let bg = if !enabled {
-        tokens.field.gamma_multiply(0.45)
-    } else if resp.is_pointer_button_down_on() {
-        tokens.accent.gamma_multiply(0.35)
-    } else if resp.hovered() {
-        tokens.hover
-    } else {
-        tokens.field
-    };
-    let border_col = if enabled && resp.hovered() {
-        tokens.accent
-    } else {
-        tokens.field_border
-    };
-    let fg = if enabled {
-        tokens.text
-    } else {
-        tokens.text_faint
-    };
-
-    let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(4), bg);
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(4),
-        Stroke::new(1.0_f32, border_col),
-        StrokeKind::Middle,
-    );
-
-    let c = rect.center();
-    let stroke = Stroke::new(1.7_f32, fg);
-    let dir: f32 = if is_undo { -1.0 } else { 1.0 };
-    let p_tip = Pos2::new(c.x + dir * 5.0, c.y - 2.0);
-    let shaft_pts = if is_undo {
-        [
-            Pos2::new(c.x - 2.0, c.y + 4.5),
-            Pos2::new(c.x + 4.5, c.y + 4.5),
-            Pos2::new(c.x + 6.0, c.y + 3.0),
-            Pos2::new(c.x + 6.0, c.y - 0.5),
-            Pos2::new(c.x + 4.5, c.y - 2.0),
-            Pos2::new(c.x - 5.0, c.y - 2.0),
-        ]
-    } else {
-        [
-            Pos2::new(c.x + 2.0, c.y + 4.5),
-            Pos2::new(c.x - 4.5, c.y + 4.5),
-            Pos2::new(c.x - 6.0, c.y + 3.0),
-            Pos2::new(c.x - 6.0, c.y - 0.5),
-            Pos2::new(c.x - 4.5, c.y - 2.0),
-            Pos2::new(c.x + 5.0, c.y - 2.0),
-        ]
-    };
-    for seg in shaft_pts.windows(2) {
-        p.line_segment([seg[0], seg[1]], stroke);
-    }
-    p.line_segment(
-        [p_tip, Pos2::new(p_tip.x - dir * 3.6, p_tip.y - 3.2)],
-        stroke,
-    );
-    p.line_segment(
-        [p_tip, Pos2::new(p_tip.x - dir * 3.6, p_tip.y + 3.2)],
-        stroke,
-    );
-
-    resp
-}
 
 fn draw_grid_toolbar_button(ui: &mut Ui, tokens: &Tokens, active: bool) -> egui::Response {
     let size = Vec2::new(28.0, 24.0);
@@ -5001,151 +4715,6 @@ fn draw_spread_grid_overlay(
                 }
             }
         }
-    }
-}
-
-fn draw_slot_guides_toolbar_button(ui: &mut Ui, tokens: &Tokens, active: bool) -> egui::Response {
-    let size = Vec2::new(28.0, 24.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let bg = if active {
-        tokens.accent.gamma_multiply(0.24)
-    } else if resp.hovered() {
-        tokens.hover
-    } else {
-        tokens.field
-    };
-    let border = if active || resp.hovered() {
-        tokens.accent
-    } else {
-        tokens.field_border
-    };
-    let fg = if active {
-        tokens.accent
-    } else {
-        tokens.text_dim
-    };
-
-    let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(4), bg);
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(4),
-        Stroke::new(1.0_f32, border),
-        StrokeKind::Middle,
-    );
-    let inner = rect.shrink2(Vec2::new(6.0, 5.0));
-    draw_dashed_rect(p, inner, Stroke::new(1.3_f32, fg), 3.0, 2.0);
-    resp
-}
-
-fn draw_rulers_toolbar_button(ui: &mut Ui, tokens: &Tokens, active: bool) -> egui::Response {
-    let size = Vec2::new(28.0, 24.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let bg = if active {
-        tokens.accent.gamma_multiply(0.24)
-    } else if resp.hovered() {
-        tokens.hover
-    } else {
-        tokens.field
-    };
-    let border = if active || resp.hovered() {
-        tokens.accent
-    } else {
-        tokens.field_border
-    };
-    let fg = if active {
-        tokens.accent
-    } else {
-        tokens.text_dim
-    };
-
-    let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(4), bg);
-    p.rect_stroke(
-        rect,
-        CornerRadius::same(4),
-        Stroke::new(1.0_f32, border),
-        StrokeKind::Middle,
-    );
-    let inner = rect.shrink2(Vec2::new(5.0, 5.0));
-    let st = Stroke::new(1.3_f32, fg);
-    p.line_segment([inner.left_top(), inner.right_top()], st);
-    p.line_segment([inner.left_top(), inner.left_bottom()], st);
-    for step in [0.25_f32, 0.5, 0.75] {
-        let x = inner.left() + inner.width() * step;
-        p.line_segment(
-            [Pos2::new(x, inner.top()), Pos2::new(x, inner.top() + 3.5)],
-            st,
-        );
-        let y = inner.top() + inner.height() * step;
-        p.line_segment(
-            [Pos2::new(inner.left(), y), Pos2::new(inner.left() + 3.5, y)],
-            st,
-        );
-    }
-    resp
-}
-
-fn draw_mm_rulers(
-    painter: &egui::Painter,
-    panel_rect: Rect,
-    canvas_rect: Rect,
-    phys_w_mm: f32,
-    phys_h_mm: f32,
-    scale: f32,
-    t: &Tokens,
-) {
-    let r_h = 20.0;
-    let top_bar = Rect::from_min_max(
-        Pos2::new(panel_rect.left() + r_h, panel_rect.top()),
-        Pos2::new(panel_rect.right(), panel_rect.top() + r_h),
-    );
-    let left_bar = Rect::from_min_max(
-        Pos2::new(panel_rect.left(), panel_rect.top() + r_h),
-        Pos2::new(panel_rect.left() + r_h, panel_rect.bottom()),
-    );
-    painter.rect_filled(top_bar, CornerRadius::ZERO, t.chrome);
-    painter.rect_filled(left_bar, CornerRadius::ZERO, t.chrome);
-
-    let tick_stroke = Stroke::new(1.0_f32, t.text_dim);
-    let step_mm = if scale >= 2.0 { 10.0 } else { 20.0 };
-    let mut mm = 0.0_f32;
-    while mm <= phys_w_mm + 0.1 {
-        let x = canvas_rect.left() + mm * scale;
-        if x >= top_bar.left() && x <= top_bar.right() {
-            painter.line_segment(
-                [
-                    Pos2::new(x, top_bar.bottom() - 6.0),
-                    Pos2::new(x, top_bar.bottom()),
-                ],
-                tick_stroke,
-            );
-            if (mm as i32) % 20 == 0 {
-                painter.text(
-                    Pos2::new(x + 2.0, top_bar.top() + 2.0),
-                    Align2::LEFT_TOP,
-                    format!("{:.0}", mm),
-                    FontId::proportional(9.5),
-                    t.text_dim,
-                );
-            }
-        }
-        mm += step_mm;
-    }
-
-    let mut my = 0.0_f32;
-    while my <= phys_h_mm + 0.1 {
-        let y = canvas_rect.top() + my * scale;
-        if y >= left_bar.top() && y <= left_bar.bottom() {
-            painter.line_segment(
-                [
-                    Pos2::new(left_bar.right() - 6.0, y),
-                    Pos2::new(left_bar.right(), y),
-                ],
-                tick_stroke,
-            );
-        }
-        my += step_mm;
     }
 }
 
