@@ -24,7 +24,9 @@
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use lumaprint_cms::{IccProfile, WorkingColorSpace};
 use lumaprint_color::{ColorError, ImageBuffer16, Rgb8, Rgb16};
-use lumaprint_geom::{MM_PER_INCH, PT_PER_INCH, RectMm, SizeMm, mm_to_dots};
+use lumaprint_geom::{
+    MM_PER_INCH, PT_PER_INCH, RectMm, SizeMm, mm_to_dots, place_image_in_frame,
+};
 use lumazine_doc::{
     AssetId, ImageFit, ImageSlot, PaperProfile, TextAlign, TextSlot, ZineProject,
 };
@@ -434,12 +436,30 @@ fn blit_image_slot(
     clip_mm: RectMm,
     dpi: u32,
 ) {
-    let dst_x0 = mm_to_dots(dst_rect_mm.x_mm, dpi);
-    let dst_y0 = mm_to_dots(dst_rect_mm.y_mm, dpi);
-    let dst_x1 = mm_to_dots(dst_rect_mm.x_mm + dst_rect_mm.width_mm, dpi);
-    let dst_y1 = mm_to_dots(dst_rect_mm.y_mm + dst_rect_mm.height_mm, dpi);
-    let dst_w = (dst_x1 - dst_x0).max(1) as f64;
-    let dst_h = (dst_y1 - dst_y0).max(1) as f64;
+    let rot = slot.rotation_quarter_turns % 4;
+    let (eff_src_w, eff_src_h) = if rot % 2 == 1 {
+        (f64::from(src.height), f64::from(src.width))
+    } else {
+        (f64::from(src.width), f64::from(src.height))
+    };
+
+    // Same Fit / Fill / zoom / pan placement as LumaPrint (`lumaprint_geom::placement`).
+    let placement = place_image_in_frame(
+        dst_rect_mm,
+        eff_src_w / eff_src_h.max(1.0),
+        slot.fit == ImageFit::Fill,
+        f64::from(slot.zoom),
+        (f64::from(slot.pan_x), f64::from(slot.pan_y)),
+    );
+    let draw = placement.draw_rect;
+    let [u0, v0, uw, vh] = placement.uv;
+
+    let dst_x0 = mm_to_dots(draw.x_mm, dpi);
+    let dst_y0 = mm_to_dots(draw.y_mm, dpi);
+    let dst_x1 = mm_to_dots(draw.x_mm + draw.width_mm, dpi);
+    let dst_y1 = mm_to_dots(draw.y_mm + draw.height_mm, dpi);
+    let dst_w = f64::from((dst_x1 - dst_x0).max(1));
+    let dst_h = f64::from((dst_y1 - dst_y0).max(1));
 
     let clip_x0 = mm_to_dots(clip_mm.x_mm, dpi).clamp(0, canvas.width as i32);
     let clip_y0 = mm_to_dots(clip_mm.y_mm, dpi).clamp(0, canvas.height as i32);
@@ -454,27 +474,11 @@ fn blit_image_slot(
         return;
     }
 
-    let rot = slot.rotation_quarter_turns % 4;
-    let (eff_src_w, eff_src_h) = if rot % 2 == 1 {
-        (f64::from(src.height), f64::from(src.width))
-    } else {
-        (f64::from(src.width), f64::from(src.height))
-    };
-
-    let zoom = f64::from(slot.zoom.clamp(1.0, 8.0));
-    let scale = match slot.fit {
-        ImageFit::Fill => (dst_w / eff_src_w).max(dst_h / eff_src_h) * zoom,
-        ImageFit::Fit => (dst_w / eff_src_w).min(dst_h / eff_src_h) * zoom,
-    };
-
-    let visible_src_w = dst_w / scale;
-    let visible_src_h = dst_h / scale;
-    let max_pan_x = ((eff_src_w - visible_src_w) * 0.5).max(0.0);
-    let max_pan_y = ((eff_src_h - visible_src_h) * 0.5).max(0.0);
-    let src_origin_x = (eff_src_w - visible_src_w) * 0.5
-        + f64::from(slot.pan_x.clamp(-1.0, 1.0)) * max_pan_x;
-    let src_origin_y = (eff_src_h - visible_src_h) * 0.5
-        + f64::from(slot.pan_y.clamp(-1.0, 1.0)) * max_pan_y;
+    // Destination pixels per source pixel and the source position of the draw rect's origin.
+    let scale_x = dst_w / (uw * eff_src_w).max(1e-6);
+    let scale_y = dst_h / (vh * eff_src_h).max(1e-6);
+    let src_origin_x = u0 * eff_src_w;
+    let src_origin_y = v0 * eff_src_h;
 
     let canvas_w = canvas.width as usize;
     let row_stride = canvas_w * 3;
@@ -489,13 +493,13 @@ fn blit_image_slot(
         .enumerate()
         .for_each(|(row_off, row_data)| {
             let y = ry0 + row_off as i32;
-            let sy_raw = src_origin_y + (f64::from(y - dst_y0) + 0.5) / scale - 0.5;
+            let sy_raw = src_origin_y + (f64::from(y - dst_y0) + 0.5) / scale_y - 0.5;
             if sy_raw < -0.5 || sy_raw > eff_src_h - 0.5 {
                 return;
             }
             let sy_rot = if flip_v { (eff_src_h - 1.0) - sy_raw } else { sy_raw };
             for x in rx0..rx1 {
-                let sx_raw = src_origin_x + (f64::from(x - dst_x0) + 0.5) / scale - 0.5;
+                let sx_raw = src_origin_x + (f64::from(x - dst_x0) + 0.5) / scale_x - 0.5;
                 if sx_raw < -0.5 || sx_raw > eff_src_w - 0.5 {
                     continue;
                 }
@@ -948,6 +952,47 @@ mod tests {
         let print = render_spread_16bit(&proj, 0, &images, None, dpi, false).expect("print");
         let expected = WorkingColorSpace::AdobeRgb1998.convert_pixel_to(green, WorkingColorSpace::Srgb);
         assert_eq!(print.get_pixel(cx, cy), Some(expected));
+    }
+
+    #[test]
+    fn fill_pan_shows_the_matching_edge_of_a_wide_photo() {
+        let mut proj = ZineProject::new("Pan Test", ZineGeometry::default(), 8).expect("valid");
+        apply_page_template(&mut proj, 0, PageSide::Right, BuiltinTemplate::CoverClassicTitle)
+            .expect("cover");
+        let asset_id = proj.photo_pool.add_asset(
+            std::path::PathBuf::from("wide.png"),
+            400,
+            100,
+            WorkingColorSpace::Srgb,
+            String::from("sRGB"),
+        );
+        // 4:1 photo: left half red, right half blue.
+        let mut wide = ImageBuffer16::new_solid(400, 100, Rgb16::new(65535, 0, 0)).expect("buf");
+        for y in 0..100 {
+            for x in 200..400 {
+                wide.set_pixel(x, y, Rgb16::new(0, 0, 65535));
+            }
+        }
+        let mut images = LoadedImageMap::new();
+        images.insert(asset_id, (wide, WorkingColorSpace::Srgb));
+
+        let slot = &mut proj.spreads[0].image_slots[0];
+        slot.asset_id = Some(asset_id);
+        slot.fit = ImageFit::Fill;
+        slot.zoom = 1.0;
+
+        let dpi = 50;
+        let solved = solve_spread_layout(&proj, 0).expect("layout");
+        let rect = solved.image_rects[0].rect_mm;
+        assert!(rect.width_mm / rect.height_mm <= 2.0, "frame must be narrower than 2:1");
+        let cx = mm_to_dots(rect.x_mm + rect.width_mm * 0.5, dpi) as u32;
+        let cy = mm_to_dots(rect.y_mm + rect.height_mm * 0.5, dpi) as u32;
+
+        for (pan_x, expected) in [(-1.0, Rgb16::new(65535, 0, 0)), (1.0, Rgb16::new(0, 0, 65535))] {
+            proj.spreads[0].image_slots[0].pan_x = pan_x;
+            let buf = render_spread_16bit(&proj, 0, &images, None, dpi, false).expect("render");
+            assert_eq!(buf.get_pixel(cx, cy), Some(expected), "pan_x = {pan_x}");
+        }
     }
 
     #[test]

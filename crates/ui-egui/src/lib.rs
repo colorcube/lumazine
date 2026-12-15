@@ -25,9 +25,12 @@ use egui::{
 use i18n::UiLang;
 use lumaprint_cms::{IccProfile, RenderingIntent, ViewingLight};
 use lumaprint_color::ImageBuffer16;
-use lumaprint_geom::{DisplayUnit, SizeMm, pt_to_mm};
+use lumaprint_geom::{
+    DisplayUnit, RectMm, SizeMm, frame_pan_after_drag, frame_zoom_after_wheel,
+    place_image_in_frame, pt_to_mm,
+};
 use lumazine_doc::{
-    AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, MarkMode, PaperProfile,
+    AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode, PaperProfile,
     SlotId, TextAlign, TextSlotRole, ZineGeometry, ZineProject,
 };
 use lumazine_engine::{ZineCommand, ZineSession};
@@ -45,6 +48,7 @@ pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
 };
 use lumaprint_ui_kit::{
+    ResizeHandle, draw_resize_handles, hit_test_resize_handles,
     add_length_drag, add_length_slider, build_thumbnail_color_image, fmt_mm, locale_slider,
     sync_wayland_display_space,
 };
@@ -90,18 +94,6 @@ enum DragPayload {
         slot_id: SlotId,
         asset_id: AssetId,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ResizeHandle {
-    Nw,
-    Ne,
-    Sw,
-    Se,
-    N,
-    S,
-    W,
-    E,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -426,6 +418,36 @@ impl LumaZineApp {
             self.thumb_textures.clear();
             self.mark_all_previews_dirty();
         }
+    }
+
+    /// Whether the photo in `slot` overflows its on-screen frame `frame_px` horizontally /
+    /// vertically, i.e. whether panning along that axis has a visible effect.
+    fn slot_image_overflows(&self, slot: &ImageSlot, frame_px: Rect) -> (bool, bool) {
+        let Some((buf, _)) = slot
+            .asset_id
+            .and_then(|id| self.session.loaded_images.get(&id))
+        else {
+            return (false, false);
+        };
+        let (w, h) = if slot.rotation_quarter_turns % 2 == 1 {
+            (buf.height, buf.width)
+        } else {
+            (buf.width, buf.height)
+        };
+        let frame = RectMm::new(
+            0.0,
+            0.0,
+            f64::from(frame_px.width()),
+            f64::from(frame_px.height()),
+        );
+        place_image_in_frame(
+            frame,
+            f64::from(w) / f64::from(h.max(1)),
+            slot.fit == ImageFit::Fill,
+            f64::from(slot.zoom),
+            (f64::from(slot.pan_x), f64::from(slot.pan_y)),
+        )
+        .overflows()
     }
 
     fn mark_all_previews_dirty(&mut self) {
@@ -2806,7 +2828,7 @@ impl LumaZineApp {
                                     if mv_hit.contains(hpos) {
                                         ctx.set_cursor_icon(egui::CursorIcon::Grab);
                                     } else if let Some(handle) = hit_test_resize_handles(sel_r, hpos) {
-                                        ctx.set_cursor_icon(resize_handle_cursor(handle));
+                                        ctx.set_cursor_icon(handle.cursor());
                                     }
                                 }
                             }
@@ -2985,7 +3007,7 @@ impl LumaZineApp {
                         // Live update & commit for interactive GridDragOp (Resize / Move / Create)
                         if let Some(mut op) = self.grid_drag {
                             let active_cursor = match op {
-                                GridDragOp::Resize { handle, .. } => resize_handle_cursor(handle),
+                                GridDragOp::Resize { handle, .. } => handle.cursor(),
                                 GridDragOp::Move { .. } => egui::CursorIcon::Grabbing,
                                 GridDragOp::CreateImage { .. } => egui::CursorIcon::Crosshair,
                             };
@@ -3329,17 +3351,14 @@ impl LumaZineApp {
                                         .cloned()
                                     {
                                         if slot.asset_id.is_some() {
-                                            let factor =
-                                                if shift_scroll > 0.0 { 1.12_f32 } else { 1.0 / 1.12 };
-                                            let new_zoom = (slot.zoom * factor).clamp(1.0, 8.0);
-                                            let (new_pan_x, new_pan_y) = if (new_zoom - 1.0).abs()
-                                                < 0.01
-                                                && slot.fit == ImageFit::Fit
-                                            {
-                                                (0.0, 0.0)
-                                            } else {
-                                                (slot.pan_x, slot.pan_y)
-                                            };
+                                            let (zoom, (pan_x, pan_y)) = frame_zoom_after_wheel(
+                                                f64::from(slot.zoom),
+                                                (f64::from(slot.pan_x), f64::from(slot.pan_y)),
+                                                slot.fit == ImageFit::Fill,
+                                                f64::from(shift_scroll),
+                                            );
+                                            let new_zoom = zoom as f32;
+                                            let (new_pan_x, new_pan_y) = (pan_x as f32, pan_y as f32);
                                             self.selected_image_slot = Some(slot_id);
                                             self.editing_text_slot = None;
                                             self.run_cmd(ZineCommand::UpdateSlotCrop {
@@ -3383,14 +3402,18 @@ impl LumaZineApp {
                                         .and_then(|s| s.find_image_slot(slot_id))
                                         .cloned()
                                     {
-                                        if slot.asset_id.is_some() {
-                                            let sens = 2.0 / slot.zoom.max(1.0);
-                                            let new_pan_x = (slot.pan_x
-                                                - (delta.x / slot_r.width().max(4.0)) * sens)
-                                                .clamp(-1.0, 1.0);
-                                            let new_pan_y = (slot.pan_y
-                                                - (delta.y / slot_r.height().max(4.0)) * sens)
-                                                .clamp(-1.0, 1.0);
+                                        let overflows = self.slot_image_overflows(&slot, slot_r);
+                                        if slot.asset_id.is_some() && (overflows.0 || overflows.1) {
+                                            let (pan_x, pan_y) = frame_pan_after_drag(
+                                                (f64::from(slot.pan_x), f64::from(slot.pan_y)),
+                                                (
+                                                    f64::from(delta.x / slot_r.width().max(4.0)),
+                                                    f64::from(delta.y / slot_r.height().max(4.0)),
+                                                ),
+                                                f64::from(slot.zoom),
+                                                overflows,
+                                            );
+                                            let (new_pan_x, new_pan_y) = (pan_x as f32, pan_y as f32);
                                             self.run_cmd(ZineCommand::UpdateSlotCrop {
                                                 spread_index: self.active_spread,
                                                 slot_id,
@@ -5205,82 +5228,7 @@ fn buffer16_to_color_image(buf: &ImageBuffer16) -> ColorImage {
     ColorImage::from_rgb([buf.width as usize, buf.height as usize], &rgb8)
 }
 
-/// Hit-tests the 8 resize handles (`14.0 px` catch radius) and 4 border edges (`±7.0 px` band)
-/// of `r_scr`, matching LumaPrint's ergonomic handle behavior.
-fn hit_test_resize_handles(r_scr: Rect, pos: Pos2) -> Option<ResizeHandle> {
-    let handle_hit = 14.0_f32;
-    let handles = [
-        (r_scr.left_top(), ResizeHandle::Nw),
-        (r_scr.right_top(), ResizeHandle::Ne),
-        (r_scr.left_bottom(), ResizeHandle::Sw),
-        (r_scr.right_bottom(), ResizeHandle::Se),
-        (Pos2::new(r_scr.center().x, r_scr.min.y), ResizeHandle::N),
-        (Pos2::new(r_scr.center().x, r_scr.max.y), ResizeHandle::S),
-        (Pos2::new(r_scr.min.x, r_scr.center().y), ResizeHandle::W),
-        (Pos2::new(r_scr.max.x, r_scr.center().y), ResizeHandle::E),
-    ];
-    let mut best: Option<(f32, ResizeHandle)> = None;
-    for (h_pos, kind) in handles {
-        let d = pos.distance(h_pos);
-        if d <= handle_hit && best.is_none_or(|(best_d, _)| d < best_d) {
-            best = Some((d, kind));
-        }
-    }
-    if let Some((_, kind)) = best {
-        return Some(kind);
-    }
 
-    let edge_hit = 7.0_f32;
-    let expanded = r_scr.expand(edge_hit);
-    if expanded.contains(pos) {
-        let near_left = (pos.x - r_scr.min.x).abs() <= edge_hit;
-        let near_right = (pos.x - r_scr.max.x).abs() <= edge_hit;
-        let near_top = (pos.y - r_scr.min.y).abs() <= edge_hit;
-        let near_bottom = (pos.y - r_scr.max.y).abs() <= edge_hit;
-        match (near_left, near_right, near_top, near_bottom) {
-            (true, _, true, _) => return Some(ResizeHandle::Nw),
-            (_, true, true, _) => return Some(ResizeHandle::Ne),
-            (true, _, _, true) => return Some(ResizeHandle::Sw),
-            (_, true, _, true) => return Some(ResizeHandle::Se),
-            (true, _, _, _) => return Some(ResizeHandle::W),
-            (_, true, _, _) => return Some(ResizeHandle::E),
-            (_, _, true, _) => return Some(ResizeHandle::N),
-            (_, _, _, true) => return Some(ResizeHandle::S),
-            _ => {}
-        }
-    }
-    None
-}
-
-/// Paints the 8 resize handle squares around `r_scr` (`9×9 px`, expanding to `11×11 px` within the `14 px` catch radius).
-fn draw_resize_handles(p: &egui::Painter, r_scr: Rect, hover_pos: Option<Pos2>, accent: Color32) {
-    let handle_pts = [
-        r_scr.left_top(),
-        r_scr.right_top(),
-        r_scr.left_bottom(),
-        r_scr.right_bottom(),
-        Pos2::new(r_scr.center().x, r_scr.min.y),
-        Pos2::new(r_scr.center().x, r_scr.max.y),
-        Pos2::new(r_scr.min.x, r_scr.center().y),
-        Pos2::new(r_scr.max.x, r_scr.center().y),
-    ];
-    for hp in handle_pts {
-        let is_hovered = hover_pos.is_some_and(|h| h.distance(hp) <= 14.0);
-        let sz = if is_hovered { 11.0 } else { 9.0 };
-        let hr = Rect::from_center_size(hp, Vec2::splat(sz));
-        p.rect_filled(
-            hr,
-            CornerRadius::same(2),
-            if is_hovered { accent } else { Color32::WHITE },
-        );
-        p.rect_stroke(
-            hr,
-            CornerRadius::same(2),
-            Stroke::new(1.8_f32, if is_hovered { Color32::WHITE } else { accent }),
-            StrokeKind::Middle,
-        );
-    }
-}
 
 /// Computes the `✥` move-handle pill rect placed cleanly clear of the top-center `N` resize handle.
 fn move_handle_rect(r_scr: Rect, canvas_rect: Rect) -> Rect {
@@ -5314,15 +5262,6 @@ fn draw_move_handle(p: &egui::Painter, mv_rect: Rect, hover_pos: Option<Pos2>, a
         FontId::proportional(11.0),
         if is_hovered { Color32::WHITE } else { accent },
     );
-}
-
-fn resize_handle_cursor(handle: ResizeHandle) -> egui::CursorIcon {
-    match handle {
-        ResizeHandle::Nw | ResizeHandle::Se => egui::CursorIcon::ResizeNwSe,
-        ResizeHandle::Ne | ResizeHandle::Sw => egui::CursorIcon::ResizeNeSw,
-        ResizeHandle::N | ResizeHandle::S => egui::CursorIcon::ResizeVertical,
-        ResizeHandle::W | ResizeHandle::E => egui::CursorIcon::ResizeHorizontal,
-    }
 }
 
 /// Computes the snapped target `GridRect` during an interactive 8-handle resize.
