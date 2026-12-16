@@ -32,14 +32,15 @@ use lumaprint_geom::{
 use lumaprint_i18n::{Language, set_language};
 use lumaprint_ui_kit::{
     DockGeometry, DockInfo, DockLayout, DockOutput, DockPanel, DockSide, FilmstripPosition,
-    IMAGE_ACTION_STRIP_HEIGHT, ImageAction, ImageActionState, PAGE_CARD_SPACING, PageCard,
-    PageListPosition, PoolAction, PoolConfig, PoolEntry, ResizeHandle, SELECTION_COLOR,
+    IMAGE_ACTION_STRIP_HEIGHT, ImageAction, ImageActionState, ImageSection, PAGE_CARD_SPACING,
+    PageCard, PageListPosition, PoolAction, PoolConfig, PoolEntry, ResizeHandle, SELECTION_COLOR,
     SELECTION_HANDLE_FILL, add_length_drag, add_length_slider, bottom_dock,
     build_thumbnail_color_image, card_frame, dock_section, draw_dashed_line, draw_dashed_rect,
     draw_frame_guide, draw_resize_handles, draw_selection_frame, draw_sheet_rulers, fmt_mm,
-    hit_test_resize_handles, image_action_strip, image_action_strip_frame, image_pool, left_dock,
-    locale_slider, page_card_size, paint_add_card, paint_page_card, right_dock_header,
-    rulers_toggle, slot_guides_toggle, sync_wayland_display_space, undo_redo_button,
+    hit_test_resize_handles, image_action_strip, image_action_strip_frame, image_pool,
+    image_section_controls, left_dock, locale_slider, page_card_size, paint_add_card,
+    paint_page_card, right_dock_header, rulers_toggle, slot_guides_toggle,
+    sync_wayland_display_space, undo_redo_button,
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
@@ -3000,57 +3001,24 @@ impl LumaZineApp {
     /// LumaZine does not crop the source image; each frame shows its own section.
     fn draw_frame_crop_popup(&self, ui: &mut Ui, slot: &ImageSlot) -> Option<ZineCommand> {
         let t = self.tokens;
-        ui.set_min_width(240.0);
-        ui.label(RichText::new(tr!("Image section")).strong());
-        ui.add_space(4.0);
-        let mut zoom = slot.zoom;
-        let mut pan_x = slot.pan_x;
-        let mut pan_y = slot.pan_y;
-        let mut changed = false;
-        changed |= ui
-            .add(locale_slider(&mut zoom, 1.0..=FRAME_ZOOM_MAX as f32).text("Zoom"))
-            .changed();
-        changed |= ui
-            .add(locale_slider(&mut pan_x, -1.0..=1.0).text(tr!("Pan X")))
-            .changed();
-        changed |= ui
-            .add(locale_slider(&mut pan_y, -1.0..=1.0).text(tr!("Pan Y")))
-            .changed();
-        if slot.fit == ImageFit::Fit && (zoom - 1.0).abs() < 0.01 {
-            ui.label(
-                RichText::new(tr!(
-                    "Fit shows the whole image: zoom in or fill the frame to choose a section."
-                ))
-                .small()
-                .color(t.text_dim),
-            );
-        }
-        let reset = (slot.zoom - 1.0).abs() > 0.001 || slot.pan_x != 0.0 || slot.pan_y != 0.0;
-        if ui
-            .add_enabled(reset, egui::Button::new(tr!("Reset section")))
-            .clicked()
-        {
-            (zoom, pan_x, pan_y) = (1.0, 0.0, 0.0);
-            changed = true;
-        }
-        ui.label(
-            RichText::new(tr!(
-                "In the frame: Shift + wheel zooms, Shift + drag moves the image."
-            ))
-            .small()
-            .color(t.text_dim),
-        );
-        changed.then_some(ZineCommand::UpdateSlotCrop {
-            spread_index: self.active_spread,
-            slot_id: slot.id,
-            fit: slot.fit,
-            pan_x,
-            pan_y,
-            zoom,
-            rotation_quarter_turns: slot.rotation_quarter_turns,
-            flip_horizontal: slot.flip_horizontal,
-            flip_vertical: slot.flip_vertical,
-        })
+        let mut section = ImageSection {
+            zoom: f64::from(slot.zoom),
+            pan_x: f64::from(slot.pan_x),
+            pan_y: f64::from(slot.pan_y),
+        };
+        image_section_controls(ui, &t, &mut section, slot.fit == ImageFit::Fit).then_some(
+            ZineCommand::UpdateSlotCrop {
+                spread_index: self.active_spread,
+                slot_id: slot.id,
+                fit: slot.fit,
+                pan_x: section.pan_x as f32,
+                pan_y: section.pan_y as f32,
+                zoom: section.zoom as f32,
+                rotation_quarter_turns: slot.rotation_quarter_turns,
+                flip_horizontal: slot.flip_horizontal,
+                flip_vertical: slot.flip_vertical,
+            },
+        )
     }
 
     fn draw_canvas_top_action_strip(&mut self, ui: &mut Ui) {

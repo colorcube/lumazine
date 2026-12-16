@@ -273,16 +273,6 @@ pub(crate) static DE: &[(&str, &str)] = &[
     ("New project created", "Neues Projekt erstellt"),
     ("Col / Span:", "Spalte / Breite:"),
     ("Row / Span:", "Zeile / Höhe:"),
-    ("Image section", "Bildausschnitt"),
-    (
-        "Fit shows the whole image: zoom in or fill the frame to choose a section.",
-        "Einpassen zeigt das ganze Bild: hineinzoomen oder Rahmen füllen, um einen Ausschnitt zu wählen.",
-    ),
-    ("Reset section", "Ausschnitt zurücksetzen"),
-    (
-        "In the frame: Shift + wheel zooms, Shift + drag moves the image.",
-        "Im Rahmen: Umschalt + Mausrad zoomt, Umschalt + Ziehen verschiebt das Bild.",
-    ),
     ("Pan X", "Versatz X"),
     ("Pan Y", "Versatz Y"),
     ("Intent", "Intent"),
