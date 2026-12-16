@@ -37,10 +37,11 @@ use lumaprint_ui_kit::{
     SELECTION_HANDLE_FILL, add_length_drag, add_length_slider, bottom_dock,
     build_thumbnail_color_image, card_frame, dock_section, draw_dashed_line, draw_dashed_rect,
     draw_frame_guide, draw_resize_handles, draw_selection_frame, draw_sheet_rulers, fmt_mm,
-    hit_test_resize_handles, image_action_strip, image_action_strip_frame, image_pool,
-    image_section_controls, left_dock, locale_slider, page_card_size, paint_add_card,
-    paint_page_card, right_dock_header, rulers_toggle, slot_guides_toggle, softproof_menu_entries,
-    softproof_toolbar, sync_wayland_display_space, undo_redo_button,
+    frame_align_controls, frame_align_menu, hit_test_resize_handles, image_action_strip,
+    image_action_strip_frame, image_pool, image_section_controls, left_dock, locale_slider,
+    page_card_size, paint_add_card, paint_page_card, right_dock_header, rulers_toggle,
+    slot_guides_toggle, softproof_menu_entries, softproof_toolbar, sync_wayland_display_space,
+    undo_redo_button,
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
@@ -464,6 +465,7 @@ impl LumaZineApp {
             slot.fit == ImageFit::Fill,
             f64::from(slot.zoom),
             (f64::from(slot.pan_x), f64::from(slot.pan_y)),
+            slot.align,
         )
         .draw_rect;
         Some(Rect::from_min_size(
@@ -498,6 +500,7 @@ impl LumaZineApp {
             slot.fit == ImageFit::Fill,
             f64::from(slot.zoom),
             (f64::from(slot.pan_x), f64::from(slot.pan_y)),
+            slot.align,
         )
         .overflows()
     }
@@ -2836,6 +2839,9 @@ impl LumaZineApp {
                                             });
                                             ui.close_menu();
                                         }
+                                        if let Some(cmd) = self.draw_frame_align(ui, &slot, true) {
+                                            self.run_cmd(cmd);
+                                        }
                                         ui.separator();
                                         if ui
                                             .button(tr!("↺ Rotate 90° left"))
@@ -2953,6 +2959,28 @@ impl LumaZineApp {
         )
     }
 
+    /// Position picker of a fitted photo in its slot (align popup and context menu).
+    fn draw_frame_align(
+        &self,
+        ui: &mut Ui,
+        slot: &ImageSlot,
+        as_menu: bool,
+    ) -> Option<ZineCommand> {
+        let t = self.tokens;
+        let mut align = slot.align;
+        let enabled = slot.fit == ImageFit::Fit;
+        let changed = if as_menu {
+            frame_align_menu(ui, &t, &mut align, enabled)
+        } else {
+            frame_align_controls(ui, &t, &mut align, enabled)
+        };
+        changed.then_some(ZineCommand::SetSlotAlign {
+            spread_index: self.active_spread,
+            slot_id: slot.id,
+            align,
+        })
+    }
+
     fn draw_canvas_top_action_strip(&mut self, ui: &mut Ui) {
         let t = self.tokens;
 
@@ -2966,6 +2994,7 @@ impl LumaZineApp {
         });
         let enabled = active_slot.as_ref().is_some_and(|s| s.asset_id.is_some());
         let crop_popup_id = ui.make_persistent_id("frame_crop_popup");
+        let align_popup_id = ui.make_persistent_id("frame_align_popup");
 
         ui.horizontal(|ui| {
             let state = ImageActionState {
@@ -2981,6 +3010,8 @@ impl LumaZineApp {
                 // No source crop: the crop icon opens zoom/pan of the frame (popup below).
                 crop: true,
                 crop_active: ui.memory(|m| m.is_popup_open(crop_popup_id)),
+                align: true,
+                align_active: ui.memory(|m| m.is_popup_open(align_popup_id)),
             };
             let out = image_action_strip(ui, &t, state);
             let action = out.action;
@@ -2998,6 +3029,18 @@ impl LumaZineApp {
                 ) {
                     self.run_cmd(cmd);
                 }
+            }
+            if let (Some(r), Some(s)) = (out.align_response.as_ref(), active_slot.as_ref())
+                && enabled
+                && let Some(Some(cmd)) = egui::popup_below_widget(
+                    ui,
+                    align_popup_id,
+                    r,
+                    egui::PopupCloseBehavior::CloseOnClickOutside,
+                    |ui| self.draw_frame_align(ui, s, false),
+                )
+            {
+                self.run_cmd(cmd);
             }
             if let (Some(action), Some(s)) = (action, active_slot.as_ref()) {
                 let spread_index = self.active_spread;
@@ -3031,6 +3074,10 @@ impl LumaZineApp {
                     }
                     ImageAction::Crop => {
                         ui.memory_mut(|m| m.toggle_popup(crop_popup_id));
+                        None
+                    }
+                    ImageAction::Align => {
+                        ui.memory_mut(|m| m.toggle_popup(align_popup_id));
                         None
                     }
                     ImageAction::RemoveFromFrame => Some(ZineCommand::AssignPhoto {

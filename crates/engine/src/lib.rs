@@ -21,6 +21,7 @@ use lumaprint_cups::{
     CupsError, CupsSpoolRequest, DriverColorControl, SystemPrinter, build_lp_command_args,
     discover_system_printers, submit_cups_job,
 };
+use lumaprint_geom::FrameAlign;
 use lumazine_doc::{
     AssetId, DocError, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode, PageMarginsMm,
     PaperProfile, SlotId, TextSlot, TextSlotRole, ZineGeometry, ZineProject,
@@ -124,6 +125,12 @@ pub enum ZineCommand {
         rotation_quarter_turns: u8,
         flip_horizontal: bool,
         flip_vertical: bool,
+    },
+    /// Position of a fitted photo that does not fill its slot.
+    SetSlotAlign {
+        spread_index: usize,
+        slot_id: SlotId,
+        align: FrameAlign,
     },
     UpdateTextSlot {
         spread_index: usize,
@@ -712,6 +719,21 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
             slot.rotation_quarter_turns = rotation_quarter_turns % 4;
             slot.flip_horizontal = flip_horizontal;
             slot.flip_vertical = flip_vertical;
+        }
+        ZineCommand::SetSlotAlign {
+            spread_index,
+            slot_id,
+            align,
+        } => {
+            let slot = project
+                .spreads
+                .get_mut(spread_index)
+                .and_then(|s| s.find_image_slot_mut(slot_id))
+                .ok_or(EngineError::SlotNotFound {
+                    spread_index,
+                    slot_id,
+                })?;
+            slot.align = align;
         }
         ZineCommand::UpdateTextSlot {
             spread_index,

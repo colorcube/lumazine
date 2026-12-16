@@ -19,7 +19,7 @@
 
 use lumaprint_cms::{RenderingIntent, SoftproofConfig, WorkingColorSpace};
 use lumaprint_color::{AbwSettings, Rgb8};
-use lumaprint_geom::SizeMm;
+use lumaprint_geom::{FrameAlign, SizeMm};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -511,6 +511,9 @@ pub struct ImageSlot {
     /// Vertical mirror flip.
     #[serde(default)]
     pub flip_vertical: bool,
+    /// Position of a fitted photo that does not fill the slot (default: centered).
+    #[serde(default)]
+    pub align: FrameAlign,
     /// Which edges extend into the outer trim bleed.
     pub bleed_edges: BleedEdges,
 }
@@ -528,6 +531,7 @@ impl ImageSlot {
             rotation_quarter_turns: 0,
             flip_horizontal: false,
             flip_vertical: false,
+            align: FrameAlign::default(),
             bleed_edges: BleedEdges::NONE,
         }
     }

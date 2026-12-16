@@ -450,6 +450,7 @@ fn blit_image_slot(
         slot.fit == ImageFit::Fill,
         f64::from(slot.zoom),
         (f64::from(slot.pan_x), f64::from(slot.pan_y)),
+        slot.align,
     );
     let draw = placement.draw_rect;
     let [u0, v0, uw, vh] = placement.uv;
