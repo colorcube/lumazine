@@ -16,7 +16,6 @@ lumaprint-cms = { workspace = true }
 lumazine-doc = { workspace = true }
 lumazine-grid = { workspace = true }
 lumazine-impose = { workspace = true }
-ab_glyph = { workspace = true }
-fontdb = { workspace = true }
+lumaprint-text = { workspace = true }
 rayon = { workspace = true }
 thiserror = { workspace = true }

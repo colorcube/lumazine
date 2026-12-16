@@ -4,7 +4,7 @@
 //! print sheets (`render_sheet_side_16bit`) in full 16-bit RGB (`ImageBuffer16`), with:
 //! - Parallel Lanczos3 image resampling (`rayon`) honoring `ImageFit`, `pan`, `zoom`, and 90° rotation
 //! - Spine-safe bleed clipping on imposed sheets
-//! - Minimalist text slot rasterization (`ab_glyph` + `fontdb`) directly in 16-bit
+//! - Text slots through `lumaprint-text` (same line breaks as on screen), blended in 16-bit
 //! - Hairline exterior crop & center fold marks
 //! - 16-bit `liblcms2` ICC transform, live softproof + paper-white simulation, and ABW toning
 //! - Duplex X/Y alignment calibration target sheet generator
@@ -21,16 +21,15 @@
     )
 )]
 
-use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use lumaprint_cms::{IccProfile, WorkingColorSpace};
 use lumaprint_color::{ColorError, ImageBuffer16, Rgb8, Rgb16};
-use lumaprint_geom::{MM_PER_INCH, PT_PER_INCH, RectMm, SizeMm, mm_to_dots, place_image_in_frame};
+use lumaprint_geom::{MM_PER_INCH, RectMm, SizeMm, mm_to_dots, place_image_in_frame};
+use lumaprint_text::{AxisAlign, TextStyle};
 use lumazine_doc::{AssetId, ImageFit, ImageSlot, PaperProfile, TextAlign, TextSlot, ZineProject};
 use lumazine_grid::solve_spread_layout;
 use lumazine_impose::{MarkLineMm, SolvedSheetSide};
 use rayon::prelude::*;
 use std::collections::HashMap;
-use std::sync::OnceLock;
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -98,37 +97,37 @@ pub fn render_spread_16bit_with_options(
     };
 
     for solved_slot in &solved.image_rects {
-        if let Some(slot) = spread.find_image_slot(solved_slot.slot_id) {
-            if let Some(asset_id) = slot.asset_id {
-                if let Some((src_buf, src_space)) = images.get(&asset_id) {
-                    blit_image_slot(
-                        &mut canvas,
-                        canvas_space,
-                        src_buf,
-                        *src_space,
-                        slot,
-                        solved_slot.rect_mm,
-                        full_clip,
-                        target_dpi,
-                    );
-                }
-            }
+        if let Some(slot) = spread.find_image_slot(solved_slot.slot_id)
+            && let Some(asset_id) = slot.asset_id
+            && let Some((src_buf, src_space)) = images.get(&asset_id)
+        {
+            blit_image_slot(
+                &mut canvas,
+                canvas_space,
+                src_buf,
+                *src_space,
+                slot,
+                solved_slot.rect_mm,
+                full_clip,
+                target_dpi,
+            );
         }
     }
 
     if include_text {
         for solved_text in &solved.text_rects {
-            if let Some(tslot) = spread.find_text_slot(solved_text.slot_id) {
-                if tslot.visible && !tslot.text.is_empty() {
-                    draw_text_slot(
-                        &mut canvas,
-                        canvas_space,
-                        tslot,
-                        solved_text.rect_mm,
-                        full_clip,
-                        target_dpi,
-                    );
-                }
+            if let Some(tslot) = spread.find_text_slot(solved_text.slot_id)
+                && tslot.visible
+                && !tslot.text.is_empty()
+            {
+                draw_text_slot(
+                    &mut canvas,
+                    canvas_space,
+                    tslot,
+                    solved_text.rect_mm,
+                    full_clip,
+                    target_dpi,
+                );
             }
         }
     }
@@ -368,21 +367,20 @@ fn render_logical_page_onto_sheet(
         if !rects_intersect(sheet_rect, clip_mm) {
             continue;
         }
-        if let Some(slot) = spread.find_image_slot(solved_slot.slot_id) {
-            if let Some(asset_id) = slot.asset_id {
-                if let Some((src_buf, src_space)) = images.get(&asset_id) {
-                    blit_image_slot(
-                        canvas,
-                        canvas_space,
-                        src_buf,
-                        *src_space,
-                        slot,
-                        sheet_rect,
-                        clip_mm,
-                        target_dpi,
-                    );
-                }
-            }
+        if let Some(slot) = spread.find_image_slot(solved_slot.slot_id)
+            && let Some(asset_id) = slot.asset_id
+            && let Some((src_buf, src_space)) = images.get(&asset_id)
+        {
+            blit_image_slot(
+                canvas,
+                canvas_space,
+                src_buf,
+                *src_space,
+                slot,
+                sheet_rect,
+                clip_mm,
+                target_dpi,
+            );
         }
     }
 
@@ -396,10 +394,11 @@ fn render_logical_page_onto_sheet(
         if !rects_intersect(sheet_rect, clip_mm) {
             continue;
         }
-        if let Some(tslot) = spread.find_text_slot(solved_text.slot_id) {
-            if tslot.visible && !tslot.text.is_empty() {
-                draw_text_slot(canvas, canvas_space, tslot, sheet_rect, clip_mm, target_dpi);
-            }
+        if let Some(tslot) = spread.find_text_slot(solved_text.slot_id)
+            && tslot.visible
+            && !tslot.text.is_empty()
+        {
+            draw_text_slot(canvas, canvas_space, tslot, sheet_rect, clip_mm, target_dpi);
         }
     }
 }
@@ -667,41 +666,23 @@ fn draw_mark_line_mm(canvas: &mut ImageBuffer16, mark: MarkLineMm, color: Rgb16,
     }
 }
 
-/// Global system font database loaded lazily once.
-fn system_font_db() -> &'static fontdb::Database {
-    static DB: OnceLock<fontdb::Database> = OnceLock::new();
-    DB.get_or_init(|| {
-        let mut db = fontdb::Database::new();
-        db.load_system_fonts();
-        db
-    })
+/// Text style of a text slot for `lumaprint-text` (also used by the editor canvas, so the
+/// screen shows the printed line breaks).
+#[must_use]
+pub fn text_style(slot: &TextSlot) -> TextStyle {
+    TextStyle {
+        family: slot.font_family.clone(),
+        size_pt: slot.font_size_pt,
+        horizontal: match slot.align {
+            TextAlign::Left => AxisAlign::Start,
+            TextAlign::Center => AxisAlign::Center,
+            TextAlign::Right => AxisAlign::End,
+        },
+        ..TextStyle::default()
+    }
 }
 
-/// Resolves font bytes from `fontdb` for `family_name` (falling back to Sans-Serif / any loaded font).
-fn load_font_bytes(family_name: &str) -> Option<Vec<u8>> {
-    let db = system_font_db();
-    let trimmed = family_name.trim();
-    let query_families = if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("sans") {
-        vec![fontdb::Family::SansSerif]
-    } else if trimmed.eq_ignore_ascii_case("serif") {
-        vec![fontdb::Family::Serif]
-    } else if trimmed.eq_ignore_ascii_case("mono") || trimmed.eq_ignore_ascii_case("monospace") {
-        vec![fontdb::Family::Monospace]
-    } else {
-        vec![fontdb::Family::Name(trimmed), fontdb::Family::SansSerif]
-    };
-
-    let query = fontdb::Query {
-        families: &query_families,
-        ..fontdb::Query::default()
-    };
-    let face_id = db
-        .query(&query)
-        .or_else(|| db.faces().next().map(|f| f.id))?;
-    db.with_face_data(face_id, |data, _| data.to_vec())
-}
-
-/// Rasterizes a minimalist `TextSlot` onto the 16-bit canvas using `ab_glyph` with anti-aliased 16-bit alpha blending.
+/// Rasterizes a text slot onto the 16-bit canvas with anti-aliased alpha blending.
 fn draw_text_slot(
     canvas: &mut ImageBuffer16,
     canvas_space: WorkingColorSpace,
@@ -710,86 +691,36 @@ fn draw_text_slot(
     clip_mm: RectMm,
     dpi: u32,
 ) {
-    let Some(font_bytes) = load_font_bytes(&slot.font_family) else {
-        return;
-    };
-    let Ok(font) = FontRef::try_from_slice(&font_bytes) else {
-        return;
-    };
-
-    let scale_px = ((f64::from(slot.font_size_pt.max(4.0)) / PT_PER_INCH) * f64::from(dpi)) as f32;
-    let scale = PxScale::from(scale_px);
-    let scaled_font = font.as_scaled(scale);
-
     let x0 = mm_to_dots(rect_mm.x_mm, dpi);
     let y0 = mm_to_dots(rect_mm.y_mm, dpi);
-    let box_w = mm_to_dots(rect_mm.width_mm, dpi).max(1) as f32;
-
     let clip_x0 = mm_to_dots(clip_mm.x_mm, dpi).clamp(0, canvas.width as i32);
     let clip_y0 = mm_to_dots(clip_mm.y_mm, dpi).clamp(0, canvas.height as i32);
     let clip_x1 = mm_to_dots(clip_mm.x_mm + clip_mm.width_mm, dpi).clamp(0, canvas.width as i32);
     let clip_y1 = mm_to_dots(clip_mm.y_mm + clip_mm.height_mm, dpi).clamp(0, canvas.height as i32);
-
     let ink = srgb_to_canvas(slot.color, canvas_space);
-    let line_height =
-        (scaled_font.ascent() - scaled_font.descent() + scaled_font.line_gap()).max(scale_px);
-    let mut baseline_y = (y0 as f32) + scaled_font.ascent();
-
-    for line in slot.text.lines() {
-        // Measure line width for alignment
-        let mut line_w = 0.0f32;
-        let mut prev_id = None;
-        for ch in line.chars() {
-            let gid = scaled_font.glyph_id(ch);
-            if let Some(prev) = prev_id {
-                line_w += scaled_font.kern(prev, gid);
+    let px_per_mm = (f64::from(dpi) / MM_PER_INCH) as f32;
+    lumaprint_text::rasterize(
+        &slot.text,
+        &text_style(slot),
+        (rect_mm.width_mm as f32, rect_mm.height_mm as f32),
+        px_per_mm,
+        |x, y, alpha| {
+            let (px, py) = (x0 + x, y0 + y);
+            if px < clip_x0 || px >= clip_x1 || py < clip_y0 || py >= clip_y1 {
+                return;
             }
-            line_w += scaled_font.h_advance(gid);
-            prev_id = Some(gid);
-        }
-
-        let start_x = match slot.align {
-            TextAlign::Left => x0 as f32,
-            TextAlign::Center => (x0 as f32) + ((box_w - line_w) * 0.5).max(0.0),
-            TextAlign::Right => (x0 as f32) + (box_w - line_w).max(0.0),
-        };
-
-        let mut pen_x = start_x;
-        let mut prev_gid = None;
-        for ch in line.chars() {
-            let gid = scaled_font.glyph_id(ch);
-            if let Some(prev) = prev_gid {
-                pen_x += scaled_font.kern(prev, gid);
+            if let Some(bg) = canvas.get_pixel(px as u32, py as u32) {
+                let inv = 1.0 - alpha;
+                let blend =
+                    |i: u16, b: u16| (f32::from(i) * alpha + f32::from(b) * inv).round() as u16;
+                canvas.set_pixel(
+                    px as u32,
+                    py as u32,
+                    Rgb16::new(blend(ink.r, bg.r), blend(ink.g, bg.g), blend(ink.b, bg.b)),
+                );
             }
-            let glyph = gid.with_scale_and_position(scale, ab_glyph::point(pen_x, baseline_y));
-            if let Some(outlined) = font.outline_glyph(glyph) {
-                let bounds = outlined.px_bounds();
-                outlined.draw(|gx, gy, cov| {
-                    let alpha = cov.clamp(0.0, 1.0);
-                    if alpha <= 1e-4 {
-                        return;
-                    }
-                    let px = bounds.min.x as i32 + gx as i32;
-                    let py = bounds.min.y as i32 + gy as i32;
-                    if px >= clip_x0 && px < clip_x1 && py >= clip_y0 && py < clip_y1 {
-                        if let Some(bg) = canvas.get_pixel(px as u32, py as u32) {
-                            let inv = 1.0 - alpha;
-                            let blended = Rgb16::new(
-                                (f32::from(ink.r) * alpha + f32::from(bg.r) * inv).round() as u16,
-                                (f32::from(ink.g) * alpha + f32::from(bg.g) * inv).round() as u16,
-                                (f32::from(ink.b) * alpha + f32::from(bg.b) * inv).round() as u16,
-                            );
-                            canvas.set_pixel(px as u32, py as u32, blended);
-                        }
-                    }
-                });
-            }
-            pen_x += scaled_font.h_advance(gid);
-            prev_gid = Some(gid);
-        }
-
-        baseline_y += line_height;
-    }
+        },
+    );
 }
 
 /// Working space a page is composited in: the narrowest space that holds every photo on it.

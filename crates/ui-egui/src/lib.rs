@@ -300,6 +300,9 @@ pub struct LumaZineApp {
     thumb_textures: HashMap<AssetId, TextureHandle>,
     spread_thumb_textures: HashMap<usize, TextureHandle>,
     spread_thumbs_dirty: bool,
+    /// Text boxes rasterized by `lumaprint-text` in screen resolution (the printed line
+    /// breaks), keyed by slot with a hash of text, style and pixel size.
+    text_textures: HashMap<SlotId, (u64, TextureHandle)>,
     last_applied_theme: Option<(ThemeKind, u32)>,
 }
 
@@ -401,6 +404,7 @@ impl LumaZineApp {
             thumb_textures: HashMap::new(),
             spread_thumb_textures: HashMap::new(),
             spread_thumbs_dirty: true,
+            text_textures: HashMap::new(),
             last_applied_theme: None,
         }
     }
@@ -778,14 +782,12 @@ impl LumaZineApp {
             self.view.zoom_out();
         }
 
-        if delete_pressed {
-            if let Some(slot_id) = self.selected_image_slot {
-                self.run_cmd(ZineCommand::AssignPhoto {
-                    spread_index: self.active_spread,
-                    slot_id,
-                    asset_id: None,
-                });
-            }
+        if delete_pressed && let Some(slot_id) = self.selected_image_slot {
+            self.run_cmd(ZineCommand::AssignPhoto {
+                spread_index: self.active_spread,
+                slot_id,
+                asset_id: None,
+            });
         }
         if trigger_undo && self.session.undo() {
             self.mark_all_previews_dirty();
@@ -1009,14 +1011,13 @@ impl LumaZineApp {
                 slot_id,
                 ..
             } = payload
+                && self.last_pool_rect.contains(pos)
             {
-                if self.last_pool_rect.contains(pos) {
-                    self.run_cmd(ZineCommand::AssignPhoto {
-                        spread_index,
-                        slot_id,
-                        asset_id: None,
-                    });
-                }
+                self.run_cmd(ZineCommand::AssignPhoto {
+                    spread_index,
+                    slot_id,
+                    asset_id: None,
+                });
             }
         }
     }
@@ -1082,6 +1083,71 @@ impl LumaZineApp {
             self.preview_texture = Some(tex);
         }
         self.preview_dirty = false;
+    }
+
+    /// Texture of a text box rasterized by `lumaprint-text` at `px_per_mm` screen pixels per
+    /// millimeter, with its size in pixels. Rebuilt only when text, style or size change.
+    fn text_texture(
+        &mut self,
+        ctx: &Context,
+        slot: &lumazine_doc::TextSlot,
+        rect_mm: RectMm,
+        px_per_mm: f32,
+    ) -> Option<(egui::TextureId, Vec2)> {
+        use std::hash::{Hash, Hasher};
+        const MAX_PX: f32 = 4096.0;
+        let w = (rect_mm.width_mm as f32 * px_per_mm)
+            .ceil()
+            .clamp(1.0, MAX_PX) as usize;
+        let h = (rect_mm.height_mm as f32 * px_per_mm)
+            .ceil()
+            .clamp(1.0, MAX_PX) as usize;
+        let style = lumazine_render::text_style(slot);
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (&slot.text, &style.family, w, h).hash(&mut hasher);
+        (
+            style.size_pt.to_bits(),
+            px_per_mm.to_bits(),
+            style.horizontal.factor().to_bits(),
+        )
+            .hash(&mut hasher);
+        (slot.color.r, slot.color.g, slot.color.b).hash(&mut hasher);
+        let key = hasher.finish();
+        let size = Vec2::new(w as f32, h as f32);
+        if let Some((k, tex)) = self.text_textures.get(&slot.id)
+            && *k == key
+        {
+            return Some((tex.id(), size));
+        }
+        let mut alpha = vec![0.0_f32; w * h];
+        lumaprint_text::rasterize(
+            &slot.text,
+            &style,
+            (rect_mm.width_mm as f32, rect_mm.height_mm as f32),
+            px_per_mm,
+            |x, y, a| {
+                if let Some(v) = alpha.get_mut(y as usize * w + x as usize) {
+                    *v = v.max(a);
+                }
+            },
+        );
+        let (r, g, b) = (slot.color.r, slot.color.g, slot.color.b);
+        let pixels = alpha
+            .into_iter()
+            .map(|a| Color32::from_rgba_unmultiplied(r, g, b, (a * 255.0).round() as u8))
+            .collect();
+        let image = egui::ColorImage {
+            size: [w, h],
+            pixels,
+        };
+        let tex = ctx.load_texture(
+            format!("lumazine_text_{:?}", slot.id),
+            image,
+            TextureOptions::LINEAR,
+        );
+        let id = tex.id();
+        self.text_textures.insert(slot.id, (key, tex));
+        Some((id, size))
     }
 
     fn ensure_pool_thumbnails(&mut self, ctx: &Context) {
@@ -1526,10 +1592,10 @@ impl LumaZineApp {
         if let Some(rect) = out.pool_rect {
             self.last_pool_rect = rect;
         }
-        if let Some(panel) = out.drag {
-            if self.active_drag.is_none() {
-                self.active_drag = Some(DragPayload::DockPanel(panel));
-            }
+        if let Some(panel) = out.drag
+            && self.active_drag.is_none()
+        {
+            self.active_drag = Some(DragPayload::DockPanel(panel));
         }
     }
 
@@ -2181,31 +2247,27 @@ impl LumaZineApp {
                             let mv_rect = move_handle_rect(sel_r, canvas_rect);
                             let mv_hit = mv_rect.expand(6.0);
 
-                            if self.grid_drag.is_none() && self.active_drag.is_none() {
-                                if let Some(hpos) = hover_pos {
+                            if self.grid_drag.is_none() && self.active_drag.is_none()
+                                && let Some(hpos) = hover_pos {
                                     if mv_hit.contains(hpos) {
                                         ctx.set_cursor_icon(egui::CursorIcon::Grab);
                                     } else if let Some(handle) = hit_test_resize_handles(sel_r, hpos) {
                                         ctx.set_cursor_icon(handle.cursor());
                                     }
                                 }
-                            }
 
-                            if resp.clicked() {
-                                if let Some(pos) = drag_origin {
-                                    if mv_hit.contains(pos)
-                                        || hit_test_resize_handles(sel_r, pos).is_some()
+                            if resp.clicked()
+                                && let Some(pos) = drag_origin
+                                    && (mv_hit.contains(pos)
+                                        || hit_test_resize_handles(sel_r, pos).is_some())
                                     {
                                         clicked_selected_handle = true;
                                     }
-                                }
-                            }
 
                             if resp.drag_started()
                                 && self.grid_drag.is_none()
                                 && self.active_drag.is_none()
-                            {
-                                if let Some(orig) = drag_origin {
+                                && let Some(orig) = drag_origin {
                                     if mv_hit.contains(orig) {
                                         self.grid_drag = Some(GridDragOp::Move {
                                             slot_id: sel_id,
@@ -2225,7 +2287,6 @@ impl LumaZineApp {
                                         });
                                     }
                                 }
-                            }
                         }
 
                         // 1. IMAGE SLOTS (cool blue/gray frames, interactive 8-handle resize + move handle + drag-drop)
@@ -2293,13 +2354,11 @@ impl LumaZineApp {
                                 }
                             }
 
-                            if resp.clicked() && !clicked_selected_handle {
-                                if let Some(pos) = resp.interact_pointer_pos() {
-                                    if r.contains(pos) {
+                            if resp.clicked() && !clicked_selected_handle
+                                && let Some(pos) = resp.interact_pointer_pos()
+                                    && r.contains(pos) {
                                         clicked_image_slot = Some(srect.slot_id);
                                     }
-                                }
-                            }
 
                             let shift_pan_mod =
                                 ctx.input(|i| i.modifiers.shift || i.modifiers.alt);
@@ -2317,9 +2376,8 @@ impl LumaZineApp {
                             if resp.drag_started()
                                 && self.grid_drag.is_none()
                                 && self.active_drag.is_none()
-                            {
-                                if let Some(pos) = drag_origin {
-                                    if r.contains(pos) {
+                                && let Some(pos) = drag_origin
+                                    && r.contains(pos) {
                                         if shift_pan_mod {
                                             if slot_asset.is_some() {
                                                 self.selected_image_slot = Some(srect.slot_id);
@@ -2343,8 +2401,6 @@ impl LumaZineApp {
                                             });
                                         }
                                     }
-                                }
-                            }
                         }
 
                         // Start drag-to-create a new image slot on empty grid area when 12x12 grid is visible
@@ -2353,17 +2409,14 @@ impl LumaZineApp {
                             && resp.drag_started()
                             && self.grid_drag.is_none()
                             && self.active_drag.is_none()
-                        {
-                            if let Some(pos) = drag_origin {
-                                if canvas_rect.contains(pos) {
+                            && let Some(pos) = drag_origin
+                                && canvas_rect.contains(pos) {
                                     let cell = pos_to_cell(pos);
                                     self.grid_drag = Some(GridDragOp::CreateImage {
                                         anchor_cell: cell,
                                         preview: GridRect::new(cell.0, cell.1, 1, 1),
                                     });
                                 }
-                            }
-                        }
 
                         // Live update & commit for interactive GridDragOp (Resize / Move / Create)
                         if let Some(mut op) = self.grid_drag {
@@ -2579,37 +2632,41 @@ impl LumaZineApp {
                                     );
                                 }
 
-                                // Crisp vector text rendering (never blurry at any zoom!)
-                                let font_px =
-                                    ((pt_to_mm(f64::from(tslot.font_size_pt)) as f32) * scale)
-                                        .clamp(8.0, 120.0);
-                                let font_id = FontId::proportional(font_px);
-                                let ink = Color32::from_rgb(tslot.color.r, tslot.color.g, tslot.color.b);
-                                let (anchor, pos) = match tslot.align {
-                                    TextAlign::Left => (Align2::LEFT_TOP, Pos2::new(r.left() + 2.0, r.top() + 2.0)),
-                                    TextAlign::Center => (Align2::CENTER_TOP, Pos2::new(r.center().x, r.top() + 2.0)),
-                                    TextAlign::Right => (Align2::RIGHT_TOP, Pos2::new(r.right() - 2.0, r.top() + 2.0)),
-                                };
-                                let display_text = if tslot.text.is_empty() {
-                                    tr!("Click to edit text…")
+                                if tslot.text.is_empty() {
+                                    let (anchor, pos) = match tslot.align {
+                                        TextAlign::Left => (Align2::LEFT_TOP, r.left_top()),
+                                        TextAlign::Center => (Align2::CENTER_TOP, r.center_top()),
+                                        TextAlign::Right => (Align2::RIGHT_TOP, r.right_top()),
+                                    };
+                                    painter.text(
+                                        pos,
+                                        anchor,
+                                        tr!("Click to edit text…"),
+                                        FontId::proportional(12.0),
+                                        TEXT_FRAME_COLOR.gamma_multiply(0.75),
+                                    );
                                 } else {
-                                    tslot.text.as_str()
-                                };
-                                let text_col = if tslot.text.is_empty() {
-                                    TEXT_FRAME_COLOR.gamma_multiply(0.75)
-                                } else {
-                                    ink
-                                };
-                                painter.text(pos, anchor, display_text, font_id, text_col);
-                            }
-
-                            if resp.clicked() && !clicked_selected_handle {
-                                if let Some(pos) = resp.interact_pointer_pos() {
-                                    if r.contains(pos) {
-                                        clicked_text_slot = Some(tslot.id);
+                                    // Same layout engine as the print: the screen shows the
+                                    // printed line breaks.
+                                    let ppp = ctx.pixels_per_point();
+                                    if let Some((tex, size_px)) =
+                                        self.text_texture(ctx, &tslot, trect.rect_mm, scale * ppp)
+                                    {
+                                        painter.image(
+                                            tex,
+                                            Rect::from_min_size(r.min, size_px / ppp),
+                                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                            Color32::WHITE,
+                                        );
                                     }
                                 }
                             }
+
+                            if resp.clicked() && !clicked_selected_handle
+                                && let Some(pos) = resp.interact_pointer_pos()
+                                    && r.contains(pos) {
+                                        clicked_text_slot = Some(tslot.id);
+                                    }
                         }
 
                         // Handle click selection (keep current slot when clicking its own handles; otherwise text > image)
@@ -2627,8 +2684,8 @@ impl LumaZineApp {
                         }
 
                         // Render inline on-page TextEdit directly over the active TextSlot!
-                        if let Some((tid, rect)) = inline_text_editor_rect {
-                            if let Some(tslot) = self
+                        if let Some((tid, rect)) = inline_text_editor_rect
+                            && let Some(tslot) = self
                                 .session
                                 .project
                                 .spreads
@@ -2663,7 +2720,6 @@ impl LumaZineApp {
                                     });
                                 }
                             }
-                        }
 
                         // Shift + Mouse Wheel over occupied image slot -> zoom image inside frame (matching LumaPrint)
                         let shift_scroll = ctx.input(|i| {
@@ -2681,22 +2737,20 @@ impl LumaZineApp {
                                 0.0
                             }
                         });
-                        if shift_scroll.abs() > 0.01 {
-                            if let Some(hpos) = pointer_pos {
-                                if let Some(&(slot_id, _)) = self
+                        if shift_scroll.abs() > 0.01
+                            && let Some(hpos) = pointer_pos
+                                && let Some(&(slot_id, _)) = self
                                     .last_canvas_slot_rects
                                     .iter()
                                     .find(|(_, r)| r.contains(hpos))
-                                {
-                                    if let Some(slot) = self
+                                    && let Some(slot) = self
                                         .session
                                         .project
                                         .spreads
                                         .get(self.active_spread)
                                         .and_then(|s| s.find_image_slot(slot_id))
                                         .cloned()
-                                    {
-                                        if slot.asset_id.is_some() {
+                                        && slot.asset_id.is_some() {
                                             let (zoom, (pan_x, pan_y)) = frame_zoom_after_wheel(
                                                 f64::from(slot.zoom),
                                                 (f64::from(slot.pan_x), f64::from(slot.pan_y)),
@@ -2719,18 +2773,13 @@ impl LumaZineApp {
                                                 flip_vertical: slot.flip_vertical,
                                             });
                                         }
-                                    }
-                                }
-                            }
-                        }
 
                         // Shift+Drag (or Alt+Drag) pans image inside selected slot (matching LumaPrint)
                         if resp.dragged()
                             && self.grid_drag.is_none()
                             && self.active_drag.is_none()
                             && ctx.input(|i| i.modifiers.shift || i.modifiers.alt)
-                        {
-                            if let Some(slot_id) = self.selected_image_slot {
+                            && let Some(slot_id) = self.selected_image_slot {
                                 ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
                                 let delta = resp.drag_delta();
                                 if delta.length_sq() > 0.01 {
@@ -2775,31 +2824,27 @@ impl LumaZineApp {
                                     }
                                 }
                             }
-                        }
 
                         // Select slot under right-click before opening context menu
-                        if resp.secondary_clicked() {
-                            if let Some(pos) = resp.interact_pointer_pos() {
-                                if let Some(&(sid, _)) =
+                        if resp.secondary_clicked()
+                            && let Some(pos) = resp.interact_pointer_pos()
+                                && let Some(&(sid, _)) =
                                     self.last_canvas_slot_rects.iter().find(|(_, r)| r.contains(pos))
                                 {
                                     self.selected_image_slot = Some(sid);
                                     self.editing_text_slot = None;
                                 }
-                            }
-                        }
 
                         // LumaPrint-matched image context menu on canvas slot (with icons, no radio buttons)
-                        if let Some(slot_id) = self.selected_image_slot {
-                            if let Some(slot) = self
+                        if let Some(slot_id) = self.selected_image_slot
+                            && let Some(slot) = self
                                 .session
                                 .project
                                 .spreads
                                 .get(self.active_spread)
                                 .and_then(|s| s.find_image_slot(slot_id))
                                 .cloned()
-                            {
-                                if slot.asset_id.is_some() {
+                                && slot.asset_id.is_some() {
                                     resp.context_menu(|ui| {
                                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                                         let fit_lbl = if self.default_image_fit == ImageFit::Fit {
@@ -2926,8 +2971,6 @@ impl LumaZineApp {
                                         }
                                     });
                                 }
-                            }
-                        }
                     }
                 }
                 });
@@ -3365,8 +3408,8 @@ impl LumaZineApp {
                 } else {
                     egui::Button::new(RichText::new(p.label).small().color(t.text)).fill(t.field)
                 };
-                if ui.add(btn).clicked() {
-                    if let Ok(g) = ZineGeometry::new(
+                if ui.add(btn).clicked()
+                    && let Ok(g) = ZineGeometry::new(
                         SizeMm {
                             width_mm: p.sheet.0,
                             height_mm: p.sheet.1,
@@ -3377,9 +3420,9 @@ impl LumaZineApp {
                         },
                         p.bleed,
                         self.session.project.geometry.printer_margin_mm,
-                    ) {
-                        self.run_cmd(ZineCommand::SetGeometry(g));
-                    }
+                    )
+                {
+                    self.run_cmd(ZineCommand::SetGeometry(g));
                 }
             }
             if !matched_any {
@@ -3644,18 +3687,17 @@ impl LumaZineApp {
                     egui::Button::new(tr!("🗑 Delete frame")).small(),
                 )
                 .clicked()
+                && let Some(id) = active_any
             {
-                if let Some(id) = active_any {
-                    self.run_cmd(ZineCommand::RemoveSlot {
-                        spread_index: self.active_spread,
-                        slot_id: id,
-                    });
-                    if self.selected_image_slot == Some(id) {
-                        self.selected_image_slot = None;
-                    }
-                    if self.editing_text_slot == Some(id) {
-                        self.editing_text_slot = None;
-                    }
+                self.run_cmd(ZineCommand::RemoveSlot {
+                    spread_index: self.active_spread,
+                    slot_id: id,
+                });
+                if self.selected_image_slot == Some(id) {
+                    self.selected_image_slot = None;
+                }
+                if self.editing_text_slot == Some(id) {
+                    self.editing_text_slot = None;
                 }
             }
         });
@@ -3829,14 +3871,13 @@ impl LumaZineApp {
                 .and_then(|p| p.file_name())
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| tr!("None (Driver)").to_string());
-            if ui.small_button(label).clicked() {
-                if let Some(p) = rfd::FileDialog::new()
+            if ui.small_button(label).clicked()
+                && let Some(p) = rfd::FileDialog::new()
                     .add_filter("ICC Profile", &["icc", "icm"])
                     .pick_file()
-                {
-                    inner.icc_profile_path = Some(p);
-                    inner_changed = true;
-                }
+            {
+                inner.icc_profile_path = Some(p);
+                inner_changed = true;
             }
         });
 
@@ -3884,14 +3925,13 @@ impl LumaZineApp {
                     .and_then(|p| p.file_name())
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| tr!("Pick ICC…").to_string());
-                if ui.small_button(label).clicked() {
-                    if let Some(p) = rfd::FileDialog::new()
+                if ui.small_button(label).clicked()
+                    && let Some(p) = rfd::FileDialog::new()
                         .add_filter("ICC Profile", &["icc", "icm"])
                         .pick_file()
-                    {
-                        cov.icc_profile_path = Some(p);
-                        cov_changed = true;
-                    }
+                {
+                    cov.icc_profile_path = Some(p);
+                    cov_changed = true;
                 }
             });
             if cov_changed {
@@ -3964,19 +4004,17 @@ impl LumaZineApp {
         if ui
             .button(tr!("💾 Export all print sheets as PNG…"))
             .clicked()
+            && let Some(dir) = rfd::FileDialog::new().pick_folder()
         {
-            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                let _ = self.session.render_all_sheets_to_dir(&dir, 360);
-            }
+            let _ = self.session.render_all_sheets_to_dir(&dir, 360);
         }
 
         if ui
             .button(tr!("🎯 Export duplex calibration sheet…"))
             .clicked()
+            && let Some(dir) = rfd::FileDialog::new().pick_folder()
         {
-            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                let _ = self.session.export_duplex_calibration_sheets(&dir, 360);
-            }
+            let _ = self.session.export_duplex_calibration_sheets(&dir, 360);
         }
 
         ui.add_space(6.0);

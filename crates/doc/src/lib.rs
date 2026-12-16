@@ -705,7 +705,7 @@ impl ZineProject {
         geometry: ZineGeometry,
         page_count: usize,
     ) -> Result<Self, DocError> {
-        if page_count < 4 || page_count % 4 != 0 {
+        if page_count < 4 || !page_count.is_multiple_of(4) {
             return Err(DocError::InvalidPageCount(page_count));
         }
         let spreads = build_spread_skeleton(page_count);
@@ -854,7 +854,7 @@ impl ZineProject {
         if project.schema_version != ZINE_SCHEMA_VERSION {
             return Err(DocError::UnsupportedSchemaVersion(project.schema_version));
         }
-        if project.page_count < 4 || project.page_count % 4 != 0 {
+        if project.page_count < 4 || !project.page_count.is_multiple_of(4) {
             return Err(DocError::InvalidPageCount(project.page_count));
         }
         Ok(project)

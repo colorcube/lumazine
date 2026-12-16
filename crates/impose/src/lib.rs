@@ -75,7 +75,7 @@ pub struct ImposedSheet {
 /// - Front: Left = $N - 2k$, Right = $2k + 1$
 /// - Back:  Left = $2k + 2$, Right = $N - 2k - 1$
 pub fn impose_saddle_stitch(page_count: usize) -> Result<Vec<ImposedSheet>, ImposeError> {
-    if page_count < 4 || page_count % 4 != 0 {
+    if page_count < 4 || !page_count.is_multiple_of(4) {
         return Err(ImposeError::InvalidPageCount(page_count));
     }
     let sheet_count = page_count / 4;
