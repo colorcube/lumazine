@@ -26,7 +26,7 @@ use i18n::tr;
 use lumaprint_cms::{IccProfile, RenderingIntent, ViewingLight};
 use lumaprint_color::ImageBuffer16;
 use lumaprint_geom::{
-    DisplayUnit, RectMm, SizeMm, frame_pan_after_drag, frame_zoom_after_wheel,
+    DisplayUnit, FRAME_ZOOM_MAX, RectMm, SizeMm, frame_pan_after_drag, frame_zoom_after_wheel,
     place_image_in_frame, pt_to_mm,
 };
 use lumaprint_i18n::{Language, set_language};
@@ -2996,6 +2996,63 @@ impl LumaZineApp {
 
     /// Top canvas image action strip ported 1:1 from `LumaPrint` (`draw_canvas_top_icon_strip`):
     /// frameless 32×32 vector icons for Fit, Fill, Rotate -90°/+90°, Flip H/V, and Remove from slot.
+    /// Popup of the crop icon: the image section of the selected frame (zoom and pan).
+    /// LumaZine does not crop the source image; each frame shows its own section.
+    fn draw_frame_crop_popup(&self, ui: &mut Ui, slot: &ImageSlot) -> Option<ZineCommand> {
+        let t = self.tokens;
+        ui.set_min_width(240.0);
+        ui.label(RichText::new(tr!("Image section")).strong());
+        ui.add_space(4.0);
+        let mut zoom = slot.zoom;
+        let mut pan_x = slot.pan_x;
+        let mut pan_y = slot.pan_y;
+        let mut changed = false;
+        changed |= ui
+            .add(locale_slider(&mut zoom, 1.0..=FRAME_ZOOM_MAX as f32).text("Zoom"))
+            .changed();
+        changed |= ui
+            .add(locale_slider(&mut pan_x, -1.0..=1.0).text(tr!("Pan X")))
+            .changed();
+        changed |= ui
+            .add(locale_slider(&mut pan_y, -1.0..=1.0).text(tr!("Pan Y")))
+            .changed();
+        if slot.fit == ImageFit::Fit && (zoom - 1.0).abs() < 0.01 {
+            ui.label(
+                RichText::new(tr!(
+                    "Fit shows the whole image: zoom in or fill the frame to choose a section."
+                ))
+                .small()
+                .color(t.text_dim),
+            );
+        }
+        let reset = (slot.zoom - 1.0).abs() > 0.001 || slot.pan_x != 0.0 || slot.pan_y != 0.0;
+        if ui
+            .add_enabled(reset, egui::Button::new(tr!("Reset section")))
+            .clicked()
+        {
+            (zoom, pan_x, pan_y) = (1.0, 0.0, 0.0);
+            changed = true;
+        }
+        ui.label(
+            RichText::new(tr!(
+                "In the frame: Shift + wheel zooms, Shift + drag moves the image."
+            ))
+            .small()
+            .color(t.text_dim),
+        );
+        changed.then_some(ZineCommand::UpdateSlotCrop {
+            spread_index: self.active_spread,
+            slot_id: slot.id,
+            fit: slot.fit,
+            pan_x,
+            pan_y,
+            zoom,
+            rotation_quarter_turns: slot.rotation_quarter_turns,
+            flip_horizontal: slot.flip_horizontal,
+            flip_vertical: slot.flip_vertical,
+        })
+    }
+
     fn draw_canvas_top_action_strip(&mut self, ui: &mut Ui) {
         let t = self.tokens;
 
@@ -3008,6 +3065,7 @@ impl LumaZineApp {
                 .cloned()
         });
         let enabled = active_slot.as_ref().is_some_and(|s| s.asset_id.is_some());
+        let crop_popup_id = ui.make_persistent_id("frame_crop_popup");
 
         ui.horizontal(|ui| {
             let state = ImageActionState {
@@ -3020,10 +3078,27 @@ impl LumaZineApp {
                 }),
                 flip_horizontal: active_slot.as_ref().is_some_and(|s| s.flip_horizontal),
                 flip_vertical: active_slot.as_ref().is_some_and(|s| s.flip_vertical),
-                // Framing is done in the frame (Fill + zoom/pan), no separate crop.
-                crop: false,
+                // No source crop: the crop icon opens zoom/pan of the frame (popup below).
+                crop: true,
+                crop_active: ui.memory(|m| m.is_popup_open(crop_popup_id)),
             };
-            let action = image_action_strip(ui, &t, state);
+            let out = image_action_strip(ui, &t, state);
+            let action = out.action;
+            if let (Some(r), Some(s)) = (out.crop_response.as_ref(), active_slot.as_ref()) {
+                if !enabled {
+                    if ui.memory(|m| m.is_popup_open(crop_popup_id)) {
+                        ui.memory_mut(|m| m.close_popup());
+                    }
+                } else if let Some(Some(cmd)) = egui::popup_below_widget(
+                    ui,
+                    crop_popup_id,
+                    r,
+                    egui::PopupCloseBehavior::CloseOnClickOutside,
+                    |ui| self.draw_frame_crop_popup(ui, s),
+                ) {
+                    self.run_cmd(cmd);
+                }
+            }
             if let (Some(action), Some(s)) = (action, active_slot.as_ref()) {
                 let spread_index = self.active_spread;
                 let crop =
@@ -3054,7 +3129,10 @@ impl LumaZineApp {
                     ImageAction::FlipVertical => {
                         Some(crop(s.fit, s.pan_x, s.pan_y, s.zoom, rot, fh, !fv))
                     }
-                    ImageAction::Crop => None,
+                    ImageAction::Crop => {
+                        ui.memory_mut(|m| m.toggle_popup(crop_popup_id));
+                        None
+                    }
                     ImageAction::RemoveFromFrame => Some(ZineCommand::AssignPhoto {
                         spread_index,
                         slot_id: s.id,
@@ -3685,7 +3763,7 @@ impl LumaZineApp {
                 let mut pan_y = slot.pan_y;
                 let mut crop_changed = false;
                 crop_changed |= ui
-                    .add(locale_slider(&mut zoom, 1.0..=4.0).text("Zoom"))
+                    .add(locale_slider(&mut zoom, 1.0..=FRAME_ZOOM_MAX as f32).text("Zoom"))
                     .changed();
                 crop_changed |= ui
                     .add(locale_slider(&mut pan_x, -1.0..=1.0).text(tr!("Pan X")))
