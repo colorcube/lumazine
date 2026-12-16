@@ -31,17 +31,17 @@ use lumaprint_geom::{
 };
 use lumaprint_i18n::{Language, set_language};
 use lumaprint_ui_kit::{
-    DockGeometry, DockInfo, DockLayout, DockOutput, DockPanel, DockSide, FilmstripPosition,
-    IMAGE_ACTION_STRIP_HEIGHT, ImageAction, ImageActionState, ImageSection, PAGE_CARD_SPACING,
-    PageCard, PageListPosition, PoolAction, PoolConfig, PoolEntry, ResizeHandle, SELECTION_COLOR,
-    SELECTION_HANDLE_FILL, add_length_drag, add_length_slider, bottom_dock,
-    build_thumbnail_color_image, card_frame, dock_section, draw_dashed_line, draw_dashed_rect,
-    draw_frame_guide, draw_resize_handles, draw_selection_frame, draw_sheet_rulers, fmt_mm,
-    frame_align_controls, frame_align_menu, hit_test_resize_handles, image_action_strip,
-    image_action_strip_frame, image_pool, image_section_controls, left_dock, locale_slider,
-    page_card_size, paint_add_card, paint_page_card, right_dock_header, rulers_toggle,
-    slot_guides_toggle, softproof_menu_entries, softproof_toolbar, sync_wayland_display_space,
-    undo_redo_button,
+    CanvasView, DockGeometry, DockInfo, DockLayout, DockOutput, DockPanel, DockSide,
+    FilmstripPosition, IMAGE_ACTION_STRIP_HEIGHT, ImageAction, ImageActionState, ImageSection,
+    PAGE_CARD_SPACING, PageCard, PageListPosition, PoolAction, PoolConfig, PoolEntry, ResizeHandle,
+    SELECTION_COLOR, SELECTION_HANDLE_FILL, ScreenScale, add_length_drag, add_length_slider,
+    bottom_dock, build_thumbnail_color_image, card_frame, dock_section, draw_dashed_line,
+    draw_dashed_rect, draw_frame_guide, draw_resize_handles, draw_selection_frame,
+    draw_sheet_rulers, fmt_mm, frame_align_controls, frame_align_menu, hit_test_resize_handles,
+    image_action_strip, image_action_strip_frame, image_pool, image_section_controls, left_dock,
+    locale_slider, page_card_size, paint_add_card, paint_page_card, right_dock_header,
+    rulers_toggle, screen_calibration_window, slot_guides_toggle, softproof_menu_entries,
+    softproof_toolbar, sync_wayland_display_space, undo_redo_button, zoom_combo, zoom_menu_entries,
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
@@ -154,6 +154,9 @@ struct UserSettings {
     bottom_dock_collapsed: bool,
     #[serde(default)]
     right_dock_collapsed: bool,
+    /// Screen calibration for the real-size zoom: physical screen pixels per millimeter.
+    #[serde(default)]
+    screen_pixels_per_mm: Option<f32>,
 }
 
 fn default_ui_scale() -> f32 {
@@ -173,6 +176,7 @@ impl Default for UserSettings {
             left_dock_collapsed: false,
             bottom_dock_collapsed: false,
             right_dock_collapsed: false,
+            screen_pixels_per_mm: None,
         }
     }
 }
@@ -252,7 +256,13 @@ pub struct LumaZineApp {
     pub grid_view_style: GridViewStyle,
     pub canvas_mode: CanvasMode,
     pub settings_tab: SettingsTab,
-    pub zoom: f32,
+    /// Zoom and pan of the canvas: Fit (default) or real size (`100 %` = paper size).
+    pub view: CanvasView,
+    /// Screen scale for the real-size zoom (monitor size from EDID, manual calibration).
+    screen: ScreenScale,
+    show_screen_calibration: bool,
+    /// Resolution of the current preview texture (grows with the zoom).
+    preview_dpi: u32,
 
     // Dock layout & collapsibility (matching LumaPrint)
     pub dock: DockLayout,
@@ -360,7 +370,10 @@ impl LumaZineApp {
             grid_view_style,
             canvas_mode: CanvasMode::SpreadEditor,
             settings_tab: SettingsTab::Format,
-            zoom: 1.0,
+            view: CanvasView::default(),
+            screen: ScreenScale::with_calibration(saved.screen_pixels_per_mm),
+            show_screen_calibration: false,
+            preview_dpi: PREVIEW_DPI_STEPS[0],
             dock: saved.dock_layout(),
             last_canvas_area: Rect::NOTHING,
             active_spread: 0,
@@ -404,6 +417,7 @@ impl LumaZineApp {
             left_dock_collapsed: self.dock.left_collapsed,
             bottom_dock_collapsed: self.dock.bottom_collapsed,
             right_dock_collapsed: self.dock.right_collapsed,
+            screen_pixels_per_mm: self.screen.calibration,
         };
         settings.save();
     }
@@ -651,25 +665,7 @@ impl LumaZineApp {
             ctx.set_zoom_factor(1.0);
         }
 
-        // Ctrl + Mouse Wheel zooms ONLY the canvas (even if a widget has focus)
-        let wheel_zoom_factor: f32 = ctx.input(|i| {
-            let cmd = i.modifiers.command || i.modifiers.ctrl;
-            let zd = i.zoom_delta();
-            if (zd - 1.0).abs() > 0.001 {
-                zd
-            } else if cmd && i.raw_scroll_delta.y.abs() > 0.1 {
-                if i.raw_scroll_delta.y > 0.0 {
-                    1.12
-                } else {
-                    1.0 / 1.12
-                }
-            } else {
-                1.0
-            }
-        });
-        if (wheel_zoom_factor - 1.0).abs() > 0.001 {
-            self.zoom = (self.zoom * wheel_zoom_factor).clamp(0.4, 3.0);
-        }
+        // Ctrl + wheel zooms and the wheel pans the canvas: see `CanvasView::handle_input`.
 
         // Escape exits inline on-page text editing
         if self.editing_text_slot.is_some() && ctx.input(|i| i.key_pressed(Key::Escape)) {
@@ -775,9 +771,11 @@ impl LumaZineApp {
         });
 
         if zoom_reset {
-            self.zoom = 1.0;
-        } else if zoom_delta.abs() > 0.001 {
-            self.zoom = (self.zoom + zoom_delta).clamp(0.4, 3.0);
+            self.view.fit();
+        } else if zoom_delta > 0.001 {
+            self.view.zoom_in();
+        } else if zoom_delta < -0.001 {
+            self.view.zoom_out();
         }
 
         if delete_pressed {
@@ -822,6 +820,19 @@ impl LumaZineApp {
         }
 
         self.sync_display_color_space();
+        self.screen.refresh(ctx);
+        self.view.points_per_mm = self.screen.points_per_mm(ctx.pixels_per_point());
+        if self.show_screen_calibration {
+            let t = self.tokens;
+            if screen_calibration_window(
+                ctx,
+                &t,
+                &mut self.show_screen_calibration,
+                &mut self.screen,
+            ) {
+                self.save_user_settings();
+            }
+        }
         self.handle_keyboard_and_wheel_shortcuts(ctx);
 
         // OS drag-and-drop for images & `.lumazine` projects
@@ -1014,8 +1025,9 @@ impl LumaZineApp {
         if !self.preview_dirty && self.preview_texture.is_some() {
             return;
         }
-        // Higher preview DPI (150 dpi) keeps photos crisp; in SpreadEditor text is drawn as crisp vector egui text!
-        let preview_dpi = 150;
+        // Preview resolution follows the zoom (see `preview_dpi_for`); in SpreadEditor text is
+        // drawn as crisp vector egui text.
+        let preview_dpi = self.preview_dpi;
         let rendered = match self.canvas_mode {
             CanvasMode::SpreadEditor => self.session.render_spread_with_options(
                 self.active_spread,
@@ -1236,18 +1248,7 @@ impl LumaZineApp {
                         }
 
                         ui.separator();
-                        if ui.button(tr!("🔍+ Zoom in  (Ctrl++)")).clicked() {
-                            self.zoom = (self.zoom + 0.15).min(3.0);
-                            ui.close_menu();
-                        }
-                        if ui.button(tr!("🔍− Zoom out  (Ctrl+-)")).clicked() {
-                            self.zoom = (self.zoom - 0.15).max(0.4);
-                            ui.close_menu();
-                        }
-                        if ui.button(tr!("🔍 Reset zoom  (Ctrl+0)")).clicked() {
-                            self.zoom = 1.0;
-                            ui.close_menu();
-                        }
+                        zoom_menu_entries(ui, &mut self.view);
                     });
 
                     ui.menu_button(tr!("Edit"), |ui| {
@@ -1395,6 +1396,11 @@ impl LumaZineApp {
                                 }
                             }
                         });
+                        ui.separator();
+                        if ui.button(tr!("📏 Calibrate screen…")).clicked() {
+                            self.show_screen_calibration = true;
+                            ui.close_menu();
+                        }
                     });
 
                     ui.menu_button(tr!("Help"), |ui| {
@@ -1481,6 +1487,10 @@ impl LumaZineApp {
 
                     ui.separator();
 
+                    // Zoom: Fit or real size (shared with LumaPrint)
+                    zoom_combo(ui, &mut self.view);
+                    ui.separator();
+
                     // Soft proof, paper white, viewing light & gamut warning (shared with LumaPrint)
                     let mut sp = self.session.project.print_setup.softproof;
                     let sp_changed = softproof_toolbar(ui, &mut sp);
@@ -1488,16 +1498,6 @@ impl LumaZineApp {
                         self.session.project.print_setup.softproof = sp;
                         self.mark_all_previews_dirty();
                     }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .small_button(format!("{:.0} %", self.zoom * 100.0))
-                            .on_hover_text(tr!("Reset zoom (Ctrl+0 / Ctrl+Wheel)"))
-                            .clicked()
-                        {
-                            self.zoom = 1.0;
-                        }
-                    });
                 });
             });
     }
@@ -2007,20 +2007,21 @@ impl LumaZineApp {
                     }
                 };
 
-                let base_scale = ((avail.x - ruler_px - 24.0) / phys_w)
-                    .min((avail.y - ruler_px - 24.0) / phys_h)
-                    .max(0.1);
-                let scale = base_scale * self.zoom;
-                let draw_w = phys_w * scale;
-                let draw_h = phys_h * scale;
-                let offset = Vec2::new(
-                    ruler_px + ((avail.x - ruler_px - draw_w) * 0.5).max(8.0),
-                    ruler_px + ((avail.y - ruler_px - draw_h) * 0.5).max(8.0),
-                );
-
                 let (resp, painter) = ui.allocate_painter(avail, Sense::click_and_drag());
-                let canvas_rect =
-                    Rect::from_min_size(resp.rect.min + offset, Vec2::new(draw_w, draw_h));
+                // Fit (default) or real size; a sheet larger than the canvas pans (wheel,
+                // middle drag), Ctrl + wheel zooms around the pointer.
+                let area = Rect::from_min_max(resp.rect.min + Vec2::splat(ruler_px), resp.rect.max);
+                let (canvas_rect, scale) =
+                    self.view.layout(area, Vec2::new(phys_w, phys_h), 12.0);
+                if self.view.handle_input(ui) {
+                    ui.ctx().request_repaint();
+                }
+                // Sharper preview when zoomed in.
+                let dpi = preview_dpi_for(scale * ui.ctx().pixels_per_point());
+                if dpi != self.preview_dpi {
+                    self.preview_dpi = dpi;
+                    self.preview_dirty = true;
+                }
 
                 // Paper drop shadow
                 painter.rect_filled(
@@ -4036,6 +4037,18 @@ impl eframe::App for LumaZineApp {
 // LumaPrint-matched Visual Helpers
 // =============================================================================
 
+/// Preview resolutions: the smallest step that covers the screen resolution of the sheet.
+const PREVIEW_DPI_STEPS: [u32; 4] = [150, 225, 300, 400];
+
+/// Preview resolution for a canvas scale of `screen_px_per_mm` physical pixels per millimeter.
+fn preview_dpi_for(screen_px_per_mm: f32) -> u32 {
+    let needed = screen_px_per_mm * 25.4;
+    PREVIEW_DPI_STEPS
+        .into_iter()
+        .find(|dpi| *dpi as f32 >= needed * 0.9)
+        .unwrap_or(PREVIEW_DPI_STEPS[PREVIEW_DPI_STEPS.len() - 1])
+}
+
 fn draw_grid_toolbar_button(ui: &mut Ui, tokens: &Tokens, active: bool) -> egui::Response {
     let size = Vec2::new(28.0, 24.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
@@ -4549,6 +4562,7 @@ mod tests {
             left_dock_collapsed: true,
             bottom_dock_collapsed: false,
             right_dock_collapsed: false,
+            screen_pixels_per_mm: Some(5.45),
         };
         let json = serde_json::to_string(&s).expect("serialize settings");
         let back: UserSettings = serde_json::from_str(&json).expect("deserialize settings");
@@ -4621,7 +4635,7 @@ mod tests {
             .map(|t| t.id);
         let _ = ctx.run(raw.clone(), |ctx| app.render_ui(ctx));
 
-        // Frame 3: Ctrl+Wheel zoom modifies canvas `app.zoom` without scaling egui `ctx.zoom_factor()`
+        // Frame 3: Ctrl+Wheel zooms the canvas without scaling egui `ctx.zoom_factor()`
         let mut wheel_raw = raw;
         wheel_raw.modifiers = egui::Modifiers::CTRL;
         wheel_raw.events.push(egui::Event::MouseWheel {
@@ -4629,9 +4643,15 @@ mod tests {
             delta: Vec2::new(0.0, 1.0),
             modifiers: egui::Modifiers::CTRL,
         });
-        let before = app.zoom;
+        let center = app.last_canvas_area.center();
+        wheel_raw
+            .events
+            .insert(0, egui::Event::PointerMoved(center));
         let _ = ctx.run(wheel_raw, |ctx| app.render_ui(ctx));
-        assert!(app.zoom > before, "Ctrl+Wheel should zoom canvas");
+        assert!(
+            app.view.relative_to_fit() > 1.01,
+            "Ctrl+Wheel should zoom canvas"
+        );
         assert!(
             (ctx.zoom_factor() - 1.0).abs() < 1e-4,
             "GUI zoom must stay 1.0"

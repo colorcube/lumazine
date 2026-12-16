@@ -22,7 +22,7 @@ mod tests {
     #[test]
     fn every_ui_text_has_a_german_translation() {
         let used: BTreeSet<String> = tr_literals(include_str!("../lib.rs")).into_iter().collect();
-        assert!(used.len() > 150, "found only {} tr! texts", used.len());
+        assert!(used.len() > 100, "found only {} tr! texts", used.len());
 
         let mut keys = BTreeSet::new();
         for (en, _) in de::DE {

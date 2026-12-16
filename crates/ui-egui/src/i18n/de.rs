@@ -20,8 +20,6 @@ pub(crate) static DE: &[(&str, &str)] = &[
         "⊞ Druckbogen-Vorschau  (Ctrl+2)",
     ),
     ("Layout grid (12×12)", "Layout-Raster (12×12)"),
-    ("🔍+ Zoom in  (Ctrl++)", "🔍+ Vergrößern  (Ctrl++)"),
-    ("🔍− Zoom out  (Ctrl+-)", "🔍− Verkleinern  (Ctrl+-)"),
     ("Undo  (Ctrl+Z)", "Rückgängig  (Ctrl+Z)"),
     ("Redo  (Ctrl+Y)", "Wiederholen  (Ctrl+Y)"),
     ("Add +4 pages", "+4 Seiten hinzufügen"),
@@ -58,10 +56,6 @@ pub(crate) static DE: &[(&str, &str)] = &[
     (
         "Show 12×12 layout grid (drag on empty space to draw a new image frame)",
         "12×12 Layout-Raster anzeigen (auf freier Fläche ziehen legt neuen Bildrahmen an)",
-    ),
-    (
-        "Reset zoom (Ctrl+0 / Ctrl+Wheel)",
-        "Zoom zurücksetzen (Ctrl+0 / Strg+Mausrad)",
     ),
     ("pages", "Seiten"),
     ("sheets", "Bögen"),
