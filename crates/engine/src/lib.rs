@@ -176,6 +176,10 @@ pub struct ZineSession {
     pub printers: Vec<SystemPrinter>,
     undo_stack: Vec<ZineProject>,
     redo_stack: Vec<ZineProject>,
+    /// The edit gesture in progress (see [`ZineSession::set_undo_gesture`]).
+    undo_gesture: Option<u64>,
+    /// The current gesture already recorded its undo snapshot.
+    undo_group_recorded: bool,
 }
 
 impl ZineSession {
@@ -187,6 +191,8 @@ impl ZineSession {
             printers: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            undo_gesture: None,
+            undo_group_recorded: false,
         }
     }
 
@@ -247,7 +253,19 @@ impl ZineSession {
         !self.redo_stack.is_empty()
     }
 
+    /// Groups all commands of one edit gesture (a slider or frame drag, a run of wheel steps)
+    /// into a single undo step: during gesture `Some(id)`, only the first command records a
+    /// snapshot; a new id starts a new step. The UI sets this once per frame.
+    pub fn set_undo_gesture(&mut self, gesture: Option<u64>) {
+        if gesture != self.undo_gesture {
+            self.undo_group_recorded = false;
+        }
+        self.undo_gesture = gesture;
+    }
+
     pub fn undo(&mut self) -> bool {
+        // Changes after an undo within the same gesture start a new step.
+        self.undo_group_recorded = false;
         if let Some(prev) = self.undo_stack.pop() {
             let current = std::mem::replace(&mut self.project, prev);
             self.redo_stack.push(current);
@@ -258,6 +276,7 @@ impl ZineSession {
     }
 
     pub fn redo(&mut self) -> bool {
+        self.undo_group_recorded = false;
         if let Some(next) = self.redo_stack.pop() {
             let current = std::mem::replace(&mut self.project, next);
             self.undo_stack.push(current);
@@ -268,6 +287,11 @@ impl ZineSession {
     }
 
     fn push_undo_snapshot(&mut self) {
+        self.redo_stack.clear();
+        if self.undo_gesture.is_some() && self.undo_group_recorded {
+            return;
+        }
+        self.undo_group_recorded = self.undo_gesture.is_some();
         if self.undo_stack.len() >= MAX_UNDO_HISTORY {
             self.undo_stack.remove(0);
         }
@@ -815,6 +839,33 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_gesture_is_one_undo_step() {
+        let proj = ZineProject::new("Gesture Test", ZineGeometry::default(), 8).expect("valid");
+        let mut session = ZineSession::new(proj);
+        session
+            .execute(ZineCommand::SetTitle("A".into()))
+            .expect("title");
+        // A slider drag: many commands in one gesture.
+        session.set_undo_gesture(Some(1));
+        for t in ["B", "C", "D"] {
+            session
+                .execute(ZineCommand::SetTitle(t.into()))
+                .expect("title");
+        }
+        // Next gesture.
+        session.set_undo_gesture(Some(2));
+        session
+            .execute(ZineCommand::SetTitle("E".into()))
+            .expect("title");
+        session.set_undo_gesture(None);
+
+        assert!(session.undo());
+        assert_eq!(session.project.title, "D");
+        assert!(session.undo());
+        assert_eq!(session.project.title, "A");
+    }
 
     #[test]
     fn swap_photos_across_spreads_and_undo_redo_roundtrip() {

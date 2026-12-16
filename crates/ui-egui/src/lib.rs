@@ -3115,23 +3115,29 @@ impl LumaZineApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let fit = self.session.project.sheet_fit_report();
                 if !fit.fits_on_sheet {
-                    ui.label(
-                        RichText::new(format!(
-                            "⚠ {}: +{}×+{} mm",
-                            tr!("Exceeds sheet"),
-                            fmt_mm(fit.missing_width_mm),
-                            fmt_mm(fit.missing_height_mm)
-                        ))
-                        .small()
-                        .color(t.danger),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "⚠ {}: +{}×+{} mm",
+                                tr!("Exceeds sheet"),
+                                fmt_mm(fit.missing_width_mm),
+                                fmt_mm(fit.missing_height_mm)
+                            ))
+                            .small()
+                            .color(t.danger),
+                        )
+                        .truncate(),
                     );
                 } else if self.canvas_mode == CanvasMode::SpreadEditor
                     && self.session.project.is_center_spread(self.active_spread)
                 {
-                    ui.label(
-                        RichText::new(tr!("★ Center Spread — Gutter-crossing layouts allowed"))
-                            .small()
-                            .color(t.success),
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(tr!("★ Center Spread — Gutter-crossing layouts allowed"))
+                                .small()
+                                .color(t.success),
+                        )
+                        .truncate(),
                     );
                 }
             });
@@ -4035,6 +4041,9 @@ impl LumaZineApp {
 
 impl eframe::App for LumaZineApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        // One undo step per gesture (slider drag, frame drag, run of wheel steps).
+        self.session
+            .set_undo_gesture(lumaprint_ui_kit::edit_gesture(ctx));
         self.render_ui(ctx);
     }
 
