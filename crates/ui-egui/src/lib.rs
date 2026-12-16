@@ -23,7 +23,7 @@ use egui::{
     Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, Vec2,
 };
 use i18n::tr;
-use lumaprint_cms::{IccProfile, RenderingIntent, ViewingLight};
+use lumaprint_cms::{IccProfile, RenderingIntent};
 use lumaprint_color::ImageBuffer16;
 use lumaprint_geom::{
     DisplayUnit, FRAME_ZOOM_MAX, RectMm, SizeMm, frame_pan_after_drag, frame_zoom_after_wheel,
@@ -39,8 +39,8 @@ use lumaprint_ui_kit::{
     draw_frame_guide, draw_resize_handles, draw_selection_frame, draw_sheet_rulers, fmt_mm,
     hit_test_resize_handles, image_action_strip, image_action_strip_frame, image_pool,
     image_section_controls, left_dock, locale_slider, page_card_size, paint_add_card,
-    paint_page_card, right_dock_header, rulers_toggle, slot_guides_toggle,
-    sync_wayland_display_space, undo_redo_button,
+    paint_page_card, right_dock_header, rulers_toggle, slot_guides_toggle, softproof_menu_entries,
+    softproof_toolbar, sync_wayland_display_space, undo_redo_button,
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
@@ -316,6 +316,7 @@ impl LumaZineApp {
 
     /// Creates a new LumaZine studio app initialized with a default 12-page `140 × 140 mm` square zine on A4 landscape.
     pub fn new() -> Self {
+        i18n::register();
         let saved = UserSettings::load();
         let lang_override = saved.lang.as_deref().and_then(Language::from_code);
         let lang = if let Some(l) = lang_override {
@@ -1225,34 +1226,7 @@ impl LumaZineApp {
 
                         ui.separator();
                         let mut sp = self.session.project.print_setup.softproof;
-                        let mut sp_changed = false;
-                        if ui
-                            .checkbox(&mut sp.enabled, tr!("👁 Soft proof  (Ctrl+Shift+S)"))
-                            .changed()
-                        {
-                            sp_changed = true;
-                        }
-                        if ui
-                            .add_enabled(
-                                sp.enabled,
-                                egui::Checkbox::new(
-                                    &mut sp.simulate_paper_white,
-                                    tr!("Simulate paper white  (Ctrl+Shift+W)"),
-                                ),
-                            )
-                            .changed()
-                        {
-                            sp_changed = true;
-                        }
-                        if ui
-                            .checkbox(
-                                &mut sp.gamut_warning,
-                                tr!("⚠ Gamut warning  (Ctrl+Shift+G)"),
-                            )
-                            .changed()
-                        {
-                            sp_changed = true;
-                        }
+                        let sp_changed = softproof_menu_entries(ui, &mut sp);
                         if sp_changed {
                             self.session.project.print_setup.softproof = sp;
                             self.mark_all_previews_dirty();
@@ -1504,51 +1478,9 @@ impl LumaZineApp {
 
                     ui.separator();
 
-                    // Global Softproof, Paper White, Viewing Light & Gamut Warning (1:1 like LumaPrint)
+                    // Soft proof, paper white, viewing light & gamut warning (shared with LumaPrint)
                     let mut sp = self.session.project.print_setup.softproof;
-                    let mut sp_changed = false;
-                    if ui
-                        .selectable_label(sp.enabled, tr!("👁 Soft proof"))
-                        .on_hover_text(tr!(
-                            "Simulates the selected paper ICC profile on screen (Ctrl+Shift+S)"
-                        ))
-                        .clicked()
-                    {
-                        sp.enabled = !sp.enabled;
-                        sp_changed = true;
-                    }
-                    if sp.enabled {
-                        if ui
-                            .checkbox(&mut sp.simulate_paper_white, tr!("Paper white"))
-                            .on_hover_text(tr!("Simulate paper white (Ctrl+Shift+W)"))
-                            .changed()
-                        {
-                            sp_changed = true;
-                        }
-                        egui::ComboBox::from_id_salt("viewing_light_combo")
-                            .selected_text(sp.viewing_light.label())
-                            .width(150.0)
-                            .show_ui(ui, |ui| {
-                                for vl in ViewingLight::ALL {
-                                    if ui
-                                        .selectable_value(&mut sp.viewing_light, vl, vl.label())
-                                        .changed()
-                                    {
-                                        sp_changed = true;
-                                    }
-                                }
-                            });
-                    }
-                    if ui
-                        .selectable_label(sp.gamut_warning, tr!("⚠ Gamut warning"))
-                        .on_hover_text(tr!(
-                            "Highlights colors outside the printer gamut (Ctrl+Shift+G)"
-                        ))
-                        .clicked()
-                    {
-                        sp.gamut_warning = !sp.gamut_warning;
-                        sp_changed = true;
-                    }
+                    let sp_changed = softproof_toolbar(ui, &mut sp);
                     if sp_changed {
                         self.session.project.print_setup.softproof = sp;
                         self.mark_all_previews_dirty();

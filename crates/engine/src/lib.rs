@@ -42,8 +42,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-/// Maximum undo history depth.
-pub const MAX_UNDO_HISTORY: usize = 64;
+/// Maximum undo history depth (same as LumaPrint).
+pub const MAX_UNDO_HISTORY: usize = 50;
 
 #[derive(Debug, Error)]
 pub enum EngineError {
