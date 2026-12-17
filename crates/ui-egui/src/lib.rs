@@ -56,7 +56,7 @@ use lumazine_doc::{
 };
 use lumazine_engine::{ZineCommand, ZineSession};
 use lumazine_grid::{
-    BuiltinTemplate, PageSide, is_gutter_crossing_allowed, project_grid_rect_mm,
+    BuiltinTemplate, PageSide, is_gutter_crossing_allowed, layout_frames, project_grid_rect_mm,
     snap_point_mm_to_grid_cell, solve_spread_layout,
 };
 use lumazine_impose::{
@@ -2366,6 +2366,17 @@ impl LumaZineApp {
                     let spine_x = canvas_rect.center().x;
                     let spine_col = if is_center { t.success } else { t.warning };
                     draw_dashed_line(&painter, Pos2::new(spine_x, canvas_rect.top()), Pos2::new(spine_x, canvas_rect.bottom()), Stroke::new(1.5_f32, spine_col), 6.0, 4.0);
+                    // Active page (target of the page layouts): a bar below its half.
+                    let half = match self.active_page_side {
+                        PageSide::Left => canvas_rect.left()..=spine_x,
+                        PageSide::Right => spine_x..=canvas_rect.right(),
+                    };
+                    let bar_y = canvas_rect.bottom() + 9.0;
+                    painter.hline(
+                        (*half.start() + 2.0)..=(*half.end() - 2.0),
+                        bar_y,
+                        Stroke::new(3.0_f32, t.accent),
+                    );
 
                     if self.show_grid_lines {
                         draw_spread_grid_overlay(
@@ -2930,6 +2941,18 @@ impl LumaZineApp {
                                     && r.contains(pos) {
                                         clicked_text_slot = Some(tslot.id);
                                     }
+                        }
+
+                        // A click on a half of the spread makes it the active page (page layouts).
+                        if resp.clicked()
+                            && let Some(pos) = resp.interact_pointer_pos()
+                            && canvas_rect.contains(pos)
+                        {
+                            self.active_page_side = if pos.x < canvas_rect.center().x {
+                                PageSide::Left
+                            } else {
+                                PageSide::Right
+                            };
                         }
 
                         // Handle click selection (keep current slot when clicking its own handles; otherwise text > image)
@@ -3814,6 +3837,14 @@ impl LumaZineApp {
                     SettingsTab::Layout => {
                         self.draw_dock_section(
                             ui,
+                            "page_layouts",
+                            tr!("Page layouts"),
+                            true,
+                            true,
+                            Self::ui_section_page_layouts,
+                        );
+                        self.draw_dock_section(
+                            ui,
                             "layout",
                             tr!("Page & Parametric Grid"),
                             true,
@@ -4100,46 +4131,172 @@ impl LumaZineApp {
         }
     }
 
-    fn ui_section_layout(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.active_page_side, PageSide::Left, tr!("Left Page"));
-            ui.selectable_value(
-                &mut self.active_page_side,
-                PageSide::Right,
-                tr!("Right Page"),
-            );
-        });
+    /// Page layouts: previews of the built-in layouts for the active page (chosen by clicking a
+    /// half of the spread); a click applies one. Full-spread layouts where the gutter rule allows.
+    fn ui_section_page_layouts(&mut self, ui: &mut Ui) {
+        let t = self.tokens;
+        let project = &self.session.project;
+        let spread_index = self.active_spread;
+        let Some(spread) = project.spreads.get(spread_index) else {
+            return;
+        };
+        let side = self.active_page_side;
+        let (page_no, side_label) = match side {
+            PageSide::Left => (spread.left_page_number, tr!("left")),
+            PageSide::Right => (spread.right_page_number, tr!("right")),
+        };
+        let current = match side {
+            PageSide::Left => spread.left_layout.clone(),
+            PageSide::Right => spread.right_layout.clone(),
+        };
+        let both_spread = spread.left_layout.is_some() && spread.left_layout == spread.right_layout;
+        let spread_allowed = is_gutter_crossing_allowed(project, spread_index);
+
+        ui.label(RichText::new(format!("{} {page_no} ({side_label})", tr!("Page"))).strong());
+        ui.label(
+            RichText::new(tr!("Click a half of the spread to choose the page."))
+                .small()
+                .color(t.text_dim),
+        );
         ui.add_space(4.0);
 
+        let mut apply = None;
         ui.horizontal_wrapped(|ui| {
-            for tmpl in BuiltinTemplate::ALL {
-                if tmpl.is_full_spread() {
-                    let allowed = self.session.project.is_center_spread(self.active_spread)
-                        || self.session.project.gutter_rule == GutterRule::AllSpreads;
-                    if ui
-                        .add_enabled(
-                            allowed,
-                            egui::Button::new(format!("↔ {}", tmpl.id())).small(),
-                        )
-                        .clicked()
-                    {
-                        self.run_cmd(ZineCommand::ApplySpreadTemplate {
-                            spread_index: self.active_spread,
-                            template: tmpl,
-                        });
-                    }
-                } else if ui.small_button(tmpl.id()).clicked() {
-                    self.run_cmd(ZineCommand::ApplyPageTemplate {
-                        spread_index: self.active_spread,
-                        side: self.active_page_side,
-                        template: tmpl,
-                    });
-                    self.editing_text_slot = None;
-                    self.selected_image_slot = None;
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            for tmpl in BuiltinTemplate::ALL
+                .into_iter()
+                .filter(|t| !t.is_full_spread())
+            {
+                let selected = current.as_deref() == Some(tmpl.id());
+                if self.layout_preview(ui, tmpl, side, selected).clicked() {
+                    apply = Some(tmpl);
                 }
             }
         });
+        if spread_allowed {
+            ui.add_space(6.0);
+            ui.label(RichText::new(tr!("Spread")).strong());
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+                for tmpl in BuiltinTemplate::ALL
+                    .into_iter()
+                    .filter(|t| t.is_full_spread())
+                {
+                    let selected = both_spread && current.as_deref() == Some(tmpl.id());
+                    if self.layout_preview(ui, tmpl, side, selected).clicked() {
+                        apply = Some(tmpl);
+                    }
+                }
+            });
+        }
+        if let Some(template) = apply {
+            if template.is_full_spread() {
+                self.run_cmd(ZineCommand::ApplySpreadTemplate {
+                    spread_index,
+                    template,
+                });
+            } else {
+                self.run_cmd(ZineCommand::ApplyPageTemplate {
+                    spread_index,
+                    side,
+                    template,
+                });
+            }
+            self.editing_text_slot = None;
+            self.selected_image_slot = None;
+        }
+    }
 
+    /// Preview of one layout: the page (or spread) with its image frames filled and its text
+    /// frames as lines, in the project's page format, grid and margins.
+    fn layout_preview(
+        &self,
+        ui: &mut Ui,
+        template: BuiltinTemplate,
+        side: PageSide,
+        selected: bool,
+    ) -> egui::Response {
+        let t = self.tokens;
+        let project = &self.session.project;
+        let geom = &project.geometry;
+        let trim_w = geom.trim_size.width_mm.max(1.0) as f32;
+        let trim_h = geom.trim_size.height_mm.max(1.0) as f32;
+        let spread = template.is_full_spread();
+        let pages = if spread { 2.0 } else { 1.0 };
+        let height = 58.0;
+        let scale = height / trim_h;
+        let size = Vec2::new(trim_w * pages * scale, height);
+        let (rect, resp) = ui.allocate_exact_size(size + Vec2::splat(6.0), Sense::click());
+        let resp = resp
+            .on_hover_text(layout_name(template))
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let p = ui.painter();
+        let page = Rect::from_center_size(rect.center(), size);
+        if selected || resp.hovered() {
+            let (fill, border, _) = t.toggle_colors(selected, resp.hovered(), true);
+            p.rect(
+                rect,
+                CornerRadius::same(3),
+                fill,
+                Stroke::new(1.0_f32, border),
+                StrokeKind::Inside,
+            );
+        }
+        p.rect_filled(page, CornerRadius::ZERO, Color32::from_gray(246));
+        let x_off = if !spread && side == PageSide::Right {
+            trim_w
+        } else {
+            0.0
+        };
+        let to_screen = |r: lumaprint_geom::RectMm| {
+            Rect::from_min_size(
+                page.min + Vec2::new((r.x_mm as f32 - x_off) * scale, r.y_mm as f32 * scale),
+                Vec2::new(r.width_mm as f32 * scale, r.height_mm as f32 * scale),
+            )
+            .intersect(page)
+        };
+        let margins = project.effective_margins(self.active_spread);
+        let (cols, rows) = (project.page_grid_cols, project.page_grid_rows);
+        let frames = layout_frames(template, cols, rows, side);
+        for (grid, bleed) in frames.images {
+            let r = to_screen(project_grid_rect_mm(grid, bleed, geom, margins, cols, rows));
+            p.rect_filled(r, CornerRadius::ZERO, Color32::from_gray(178));
+        }
+        for grid in frames.texts {
+            let r = to_screen(project_grid_rect_mm(
+                grid,
+                BleedEdges::NONE,
+                geom,
+                margins,
+                cols,
+                rows,
+            ));
+            // Two short lines of "text".
+            let ink = Stroke::new(1.2_f32, Color32::from_gray(60));
+            let y = r.top() + (r.height() * 0.35).max(1.5);
+            p.hline(r.left()..=r.right(), y, ink);
+            if r.height() > 5.0 {
+                p.hline(r.left()..=r.left() + r.width() * 0.6, y + 3.0, ink);
+            }
+        }
+        if spread {
+            let x = page.center().x;
+            p.vline(
+                x,
+                page.y_range(),
+                Stroke::new(0.5_f32, Color32::from_gray(190)),
+            );
+        }
+        p.rect_stroke(
+            page,
+            CornerRadius::ZERO,
+            Stroke::new(1.0_f32, t.field_border),
+            StrokeKind::Outside,
+        );
+        resp
+    }
+
+    fn ui_section_layout(&mut self, ui: &mut Ui) {
         ui.add_space(6.0);
         let mut m = self.session.project.default_margins;
         let mut changed = false;
@@ -4397,6 +4554,8 @@ pub enum DevShotScene {
     Text,
     /// The first image frame of the cover is selected (image actions).
     Image,
+    /// Like `Image`, with the settings dock on its *Layout* tab (page layouts).
+    Layouts,
 }
 
 struct DevShot {
@@ -4461,9 +4620,12 @@ impl LumaZineApp {
                 DevShotScene::Text => {
                     self.editing_text_slot = cover.and_then(|s| s.text_slots.first()).map(|t| t.id);
                 }
-                DevShotScene::Image => {
+                DevShotScene::Image | DevShotScene::Layouts => {
                     self.selected_image_slot =
                         cover.and_then(|s| s.image_slots.first()).map(|t| t.id);
+                    if scene == DevShotScene::Layouts {
+                        self.settings_tab = SettingsTab::Layout;
+                    }
                 }
             }
         } else if now - start > 1.2 && !shot.requested {
@@ -5002,6 +5164,23 @@ fn compute_grid_move_candidate(
     GridRect::new(new_c, new_r, orig.col_span, orig.row_span)
 }
 
+/// Display name of a built-in layout.
+fn layout_name(template: BuiltinTemplate) -> &'static str {
+    match template {
+        BuiltinTemplate::CoverClassicTitle => tr!("Cover: photo with title below"),
+        BuiltinTemplate::CoverFullBleed => tr!("Cover: full-bleed photo with title"),
+        BuiltinTemplate::SingleClassic => tr!("One photo with margin"),
+        BuiltinTemplate::SingleFullBleed => tr!("One photo, full bleed"),
+        BuiltinTemplate::SingleWithCaption => tr!("One photo with caption"),
+        BuiltinTemplate::TwoUpVertical => tr!("Two photos, stacked"),
+        BuiltinTemplate::TwoUpHorizontal => tr!("Two photos, side by side"),
+        BuiltinTemplate::EditorialAsymmetric => tr!("Two photos, large and small"),
+        BuiltinTemplate::CenterSpread => tr!("Spread photo within the margins"),
+        BuiltinTemplate::CenterSpreadPanorama => tr!("Panorama across the spread, full bleed"),
+        BuiltinTemplate::ColophonPage => tr!("Colophon text"),
+        BuiltinTemplate::BlankPage => tr!("Blank page"),
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

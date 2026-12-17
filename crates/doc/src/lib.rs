@@ -788,6 +788,11 @@ pub struct Spread {
     pub right_page_number: usize,
     /// Optional template identifier applied to this spread.
     pub template_id: Option<String>,
+    /// Page layout last applied to the left / right page (a full-spread layout: both).
+    #[serde(default)]
+    pub left_layout: Option<String>,
+    #[serde(default)]
+    pub right_layout: Option<String>,
     /// Per-spread override for margins (falls back to project default margins when `None`).
     pub margins_override: Option<PageMarginsMm>,
     /// Background color of the spread (default paper white).
@@ -804,6 +809,8 @@ impl Spread {
             left_page_number,
             right_page_number,
             template_id: None,
+            left_layout: None,
+            right_layout: None,
             margins_override: None,
             background_color: Rgb8::WHITE,
             image_slots: Vec::new(),

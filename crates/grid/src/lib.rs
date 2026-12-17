@@ -576,8 +576,60 @@ impl UserTemplatePreset {
     }
 }
 
-/// Applies a single-page built-in template to either the `Left` or `Right` page of `spread_index`,
-/// removing any full-spread / gutter-crossing slots and preserving existing assigned photos where possible.
+/// Frames of a built-in layout in grid cells: image frames (with bleed edges) and text frames.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutFrames {
+    pub images: Vec<(GridRect, BleedEdges)>,
+    pub texts: Vec<GridRect>,
+}
+
+/// The frames `template` creates on `side` (a full-spread layout spans both pages), e.g. for a
+/// preview.
+#[must_use]
+pub fn layout_frames(
+    template: BuiltinTemplate,
+    page_cols: u8,
+    page_rows: u8,
+    side: PageSide,
+) -> LayoutFrames {
+    if template.is_full_spread() {
+        return LayoutFrames {
+            images: vec![(
+                GridRect::new(0, 0, page_cols.saturating_mul(2), page_rows),
+                spread_template_bleed(template),
+            )],
+            texts: Vec::new(),
+        };
+    }
+    let col_offset = match side {
+        PageSide::Left => 0,
+        PageSide::Right => page_cols,
+    };
+    let (images, texts) = page_template_specs(template, page_cols, page_rows, col_offset);
+    LayoutFrames {
+        images,
+        texts: texts.into_iter().map(|(_, grid, _)| grid).collect(),
+    }
+}
+
+fn spread_template_bleed(template: BuiltinTemplate) -> BleedEdges {
+    match template {
+        BuiltinTemplate::CenterSpreadPanorama => BleedEdges::ALL,
+        _ => BleedEdges::NONE,
+    }
+}
+
+/// Reading order of frames: top to bottom, then left to right.
+fn reading_order(grid: GridRect) -> (u8, u8) {
+    (grid.row, grid.col)
+}
+
+/// Applies a single-page built-in template to either the `Left` or `Right` page of `spread_index`.
+///
+/// The page's content moves into the new frames in reading order: photos into the image frames,
+/// texts (with their format and style) into the text frames; only frames left empty get a
+/// placeholder text. Photos without a frame go back to the pool (unplaced); texts without a frame
+/// stay where they are. Full-spread frames are replaced as well.
 pub fn apply_page_template(
     project: &mut ZineProject,
     spread_index: usize,
@@ -594,26 +646,31 @@ pub fn apply_page_template(
         PageSide::Left => 0,
         PageSide::Right => page_cols,
     };
+    let on_this_page = |grid: GridRect| {
+        grid.crosses_gutter(page_cols)
+            || match side {
+                PageSide::Left => grid.is_left_page_only(page_cols),
+                PageSide::Right => grid.is_right_page_only(page_cols),
+            }
+    };
 
-    let Some(spread) = project.spreads.get(spread_index) else {
+    let Some(spread) = project.spreads.get_mut(spread_index) else {
         return Err(GridError::UnknownTemplate(template.id().to_string()));
     };
 
-    // Preserve already-assigned assets on this page side (or from a full-spread slot being replaced)
-    // so switching templates doesn't lose photos.
-    let preserved_assets: Vec<_> = spread
-        .image_slots
-        .iter()
-        .filter(|s| {
-            s.grid.crosses_gutter(page_cols)
-                || match side {
-                    PageSide::Left => s.grid.is_left_page_only(page_cols),
-                    PageSide::Right => s.grid.is_right_page_only(page_cols),
-                }
-        })
-        .filter_map(|s| s.asset_id)
-        .collect();
+    // Take this page's frames out of the spread, in reading order.
+    let (mut old_images, kept_images): (Vec<_>, Vec<_>) = std::mem::take(&mut spread.image_slots)
+        .into_iter()
+        .partition(|s| on_this_page(s.grid));
+    spread.image_slots = kept_images;
+    old_images.sort_by_key(|s| reading_order(s.grid));
+    let (mut old_texts, kept_texts): (Vec<_>, Vec<_>) = std::mem::take(&mut spread.text_slots)
+        .into_iter()
+        .partition(|t| on_this_page(t.grid));
+    spread.text_slots = kept_texts;
+    old_texts.sort_by_key(|t| reading_order(t.grid));
 
+    let assets: Vec<_> = old_images.iter().filter_map(|s| s.asset_id).collect();
     let (img_specs, txt_specs) = page_template_specs(template, page_cols, page_rows, col_offset);
 
     let mut new_img_slots = Vec::with_capacity(img_specs.len());
@@ -621,13 +678,19 @@ pub fn apply_page_template(
         let id = project.alloc_slot_id();
         let mut slot = ImageSlot::empty(id, grid);
         slot.bleed_edges = bleed;
-        slot.asset_id = preserved_assets.get(idx).copied();
+        slot.asset_id = assets.get(idx).copied();
         new_img_slots.push(slot);
     }
 
+    let mut old_texts = old_texts.into_iter();
     let mut new_txt_slots = Vec::with_capacity(txt_specs.len());
     let project_title = project.title.clone();
     for (role, grid, default_text) in txt_specs {
+        if let Some(mut moved) = old_texts.next() {
+            moved.grid = grid;
+            new_txt_slots.push(moved);
+            continue;
+        }
         let id = project.alloc_slot_id();
         let text = if role == TextSlotRole::CoverTitle && !project_title.is_empty() {
             project_title.clone()
@@ -636,32 +699,38 @@ pub fn apply_page_template(
         };
         new_txt_slots.push(TextSlot::new(id, role, grid, text));
     }
+    // Texts without a new frame stay where they were.
+    new_txt_slots.extend(old_texts);
 
     if let Some(spread_mut) = project.spreads.get_mut(spread_index) {
-        // Remove previous slots on this side AND any full-spread gutter-crossing slots.
-        spread_mut.image_slots.retain(|s| {
-            !s.grid.crosses_gutter(page_cols)
-                && match side {
-                    PageSide::Left => !s.grid.is_left_page_only(page_cols),
-                    PageSide::Right => !s.grid.is_right_page_only(page_cols),
-                }
-        });
-        spread_mut.text_slots.retain(|t| {
-            !t.grid.crosses_gutter(page_cols)
-                && match side {
-                    PageSide::Left => !t.grid.is_left_page_only(page_cols),
-                    PageSide::Right => !t.grid.is_right_page_only(page_cols),
-                }
-        });
         spread_mut.image_slots.extend(new_img_slots);
         spread_mut.text_slots.extend(new_txt_slots);
         spread_mut.template_id = Some(template.id().to_string());
+        let layout = Some(template.id().to_string());
+        // A full-spread layout no longer holds on the other page either.
+        let other = match side {
+            PageSide::Left => &mut spread_mut.right_layout,
+            PageSide::Right => &mut spread_mut.left_layout,
+        };
+        if other
+            .as_deref()
+            .and_then(BuiltinTemplate::from_id)
+            .is_some_and(BuiltinTemplate::is_full_spread)
+        {
+            *other = None;
+        }
+        match side {
+            PageSide::Left => spread_mut.left_layout = layout,
+            PageSide::Right => spread_mut.right_layout = layout,
+        }
     }
 
     Ok(())
 }
 
-/// Applies a full-spread template (`CenterSpread` or `CenterSpreadPanorama`) across both pages of `spread_index`.
+/// Applies a full-spread template (`CenterSpread` or `CenterSpreadPanorama`) across both pages of
+/// `spread_index`. The first photo (reading order) moves into the spread frame, the others go back
+/// to the pool; texts stay where they are.
 pub fn apply_spread_template(
     project: &mut ZineProject,
     spread_index: usize,
@@ -676,27 +745,26 @@ pub fn apply_spread_template(
 
     let page_cols = project.page_grid_cols;
     let page_rows = project.page_grid_rows;
-    let preserved_asset = project
-        .spreads
-        .get(spread_index)
-        .and_then(|s| s.image_slots.iter().find_map(|slot| slot.asset_id));
+    let preserved_asset = project.spreads.get(spread_index).and_then(|s| {
+        let mut slots: Vec<_> = s.image_slots.iter().collect();
+        slots.sort_by_key(|slot| reading_order(slot.grid));
+        slots.into_iter().find_map(|slot| slot.asset_id)
+    });
 
     let slot_id = project.alloc_slot_id();
     let mut slot = ImageSlot::empty(
         slot_id,
         GridRect::new(0, 0, page_cols.saturating_mul(2), page_rows),
     );
-    slot.bleed_edges = match template {
-        BuiltinTemplate::CenterSpreadPanorama => BleedEdges::ALL,
-        _ => BleedEdges::NONE,
-    };
+    slot.bleed_edges = spread_template_bleed(template);
     slot.asset_id = preserved_asset;
 
     if let Some(spread_mut) = project.spreads.get_mut(spread_index) {
         spread_mut.image_slots.clear();
-        spread_mut.text_slots.clear();
         spread_mut.image_slots.push(slot);
         spread_mut.template_id = Some(template.id().to_string());
+        spread_mut.left_layout = Some(template.id().to_string());
+        spread_mut.right_layout = Some(template.id().to_string());
     }
     Ok(())
 }
@@ -947,6 +1015,99 @@ mod tests {
         .expect("switch template");
         assert_eq!(proj.spreads[1].image_slots[0].asset_id, Some(asset));
         assert_eq!(proj.spreads[1].text_slots.len(), 1);
+    }
+
+    #[test]
+    fn switching_layout_moves_texts_into_the_new_frames_and_keeps_extra_ones() {
+        let mut proj = ZineProject::new("Texts", ZineGeometry::default(), 8).expect("valid");
+        apply_page_template(
+            &mut proj,
+            1,
+            PageSide::Right,
+            BuiltinTemplate::SingleWithCaption,
+        )
+        .expect("apply");
+        let caption = &mut proj.spreads[1].text_slots[0];
+        caption.text = "My caption".into();
+        caption.font_size_pt = 13.0;
+        let caption_id = caption.id;
+
+        // The caption moves into the new layout's text frame, with its format.
+        apply_page_template(
+            &mut proj,
+            1,
+            PageSide::Right,
+            BuiltinTemplate::CoverClassicTitle,
+        )
+        .expect("switch");
+        let spread = &proj.spreads[1];
+        assert_eq!(spread.text_slots.len(), 2);
+        let moved = spread.find_text_slot(caption_id).expect("caption kept");
+        assert_eq!(moved.text, "My caption");
+        assert!((moved.font_size_pt - 13.0).abs() < f32::EPSILON);
+        // The second text frame gets a placeholder.
+        assert!(spread.text_slots.iter().any(|t| t.id != caption_id));
+        assert_eq!(spread.right_layout.as_deref(), Some("cover-classic-title"));
+
+        // A layout without text frames keeps the texts where they are.
+        let before: Vec<_> = proj.spreads[1]
+            .text_slots
+            .iter()
+            .map(|t| (t.id, t.grid))
+            .collect();
+        apply_page_template(
+            &mut proj,
+            1,
+            PageSide::Right,
+            BuiltinTemplate::SingleClassic,
+        )
+        .expect("switch");
+        let after: Vec<_> = proj.spreads[1]
+            .text_slots
+            .iter()
+            .map(|t| (t.id, t.grid))
+            .collect();
+        assert_eq!(before, after);
+        assert_eq!(proj.spreads[1].image_slots.len(), 1);
+    }
+
+    #[test]
+    fn layout_frames_place_frames_on_the_requested_page() {
+        let cols = 6;
+        let left = layout_frames(BuiltinTemplate::TwoUpHorizontal, cols, 8, PageSide::Left);
+        let right = layout_frames(BuiltinTemplate::TwoUpHorizontal, cols, 8, PageSide::Right);
+        assert_eq!(left.images.len(), 2);
+        assert!(left.images.iter().all(|(g, _)| g.is_left_page_only(cols)));
+        assert!(right.images.iter().all(|(g, _)| g.is_right_page_only(cols)));
+        let spread = layout_frames(BuiltinTemplate::CenterSpread, cols, 8, PageSide::Left);
+        assert!(spread.images[0].0.crosses_gutter(cols));
+    }
+
+    #[test]
+    fn spread_layout_keeps_texts_and_marks_both_pages() {
+        let mut proj = ZineProject::new("Spread", ZineGeometry::default(), 12).expect("valid");
+        let center = proj.center_spread_index();
+        apply_page_template(
+            &mut proj,
+            center,
+            PageSide::Left,
+            BuiltinTemplate::SingleWithCaption,
+        )
+        .expect("apply");
+        apply_spread_template(&mut proj, center, BuiltinTemplate::CenterSpread).expect("spread");
+        let spread = &proj.spreads[center];
+        assert_eq!(spread.text_slots.len(), 1);
+        assert_eq!(spread.left_layout.as_deref(), Some("center-spread"));
+        assert_eq!(spread.right_layout.as_deref(), Some("center-spread"));
+        // A page layout afterwards clears the spread layout of the other page.
+        apply_page_template(
+            &mut proj,
+            center,
+            PageSide::Right,
+            BuiltinTemplate::SingleClassic,
+        )
+        .expect("page");
+        assert_eq!(proj.spreads[center].left_layout, None);
     }
 
     #[test]
