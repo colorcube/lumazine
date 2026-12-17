@@ -180,6 +180,18 @@ pub enum ZineCommand {
         spread_index: usize,
         slot_id: SlotId,
     },
+    /// Turns an empty image frame into a text frame with `text` (same id and place). A frame
+    /// that holds a photo is left alone.
+    ConvertImageSlotToText {
+        spread_index: usize,
+        slot_id: SlotId,
+        text: String,
+    },
+    /// Turns an empty text frame into an empty image frame (same id and place).
+    ConvertTextSlotToImage {
+        spread_index: usize,
+        slot_id: SlotId,
+    },
 }
 
 /// Active editing & printing session for a LumaZine project.
@@ -875,6 +887,53 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
                 spread.text_slots.retain(|t| t.id != slot_id);
             }
         }
+        ZineCommand::ConvertImageSlotToText {
+            spread_index,
+            slot_id,
+            text,
+        } => {
+            if let Some(spread) = project.spreads.get_mut(spread_index)
+                && let Some(i) = spread
+                    .image_slots
+                    .iter()
+                    .position(|s| s.id == slot_id && s.asset_id.is_none())
+            {
+                let grid = spread.image_slots.remove(i).grid;
+                spread
+                    .text_slots
+                    .push(TextSlot::new(slot_id, TextSlotRole::Caption, grid, text));
+            }
+        }
+        ZineCommand::ConvertTextSlotToImage {
+            spread_index,
+            slot_id,
+        } => {
+            let default_fit = project.default_image_fit;
+            let Some(grid) = project
+                .spreads
+                .get(spread_index)
+                .and_then(|s| s.find_text_slot(slot_id))
+                .filter(|t| t.text.trim().is_empty())
+                .map(|t| t.grid)
+            else {
+                return Ok(());
+            };
+            if grid.crosses_gutter(project.page_grid_cols)
+                && !is_gutter_crossing_allowed(project, spread_index)
+            {
+                return Err(GridError::GutterCrossingForbidden {
+                    spread_index,
+                    rule: project.gutter_rule,
+                }
+                .into());
+            }
+            if let Some(spread) = project.spreads.get_mut(spread_index) {
+                spread.text_slots.retain(|t| t.id != slot_id);
+                let mut slot = ImageSlot::empty(slot_id, grid);
+                slot.fit = default_fit;
+                spread.image_slots.push(slot);
+            }
+        }
     }
     Ok(())
 }
@@ -882,6 +941,62 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_frames_convert_between_image_and_text() {
+        let proj = ZineProject::new("Convert", ZineGeometry::default(), 8).expect("valid");
+        let mut session = ZineSession::new(proj);
+        let grid = GridRect::new(1, 1, 3, 2);
+        session
+            .execute(ZineCommand::AddImageSlot {
+                spread_index: 1,
+                grid,
+            })
+            .expect("add");
+        let id = session.project.spreads[1]
+            .image_slots
+            .last()
+            .expect("slot")
+            .id;
+        session
+            .execute(ZineCommand::ConvertImageSlotToText {
+                spread_index: 1,
+                slot_id: id,
+                text: "Hallo".into(),
+            })
+            .expect("to text");
+        let spread = &session.project.spreads[1];
+        assert!(spread.find_image_slot(id).is_none());
+        let text = spread.find_text_slot(id).expect("text slot");
+        assert_eq!((text.text.as_str(), text.grid), ("Hallo", grid));
+
+        // A text frame with text stays.
+        session
+            .execute(ZineCommand::ConvertTextSlotToImage {
+                spread_index: 1,
+                slot_id: id,
+            })
+            .expect("no-op");
+        assert!(session.project.spreads[1].find_text_slot(id).is_some());
+
+        session
+            .execute(ZineCommand::UpdateTextSlot {
+                spread_index: 1,
+                slot_id: id,
+                text: String::new(),
+                visible: true,
+            })
+            .expect("clear");
+        session
+            .execute(ZineCommand::ConvertTextSlotToImage {
+                spread_index: 1,
+                slot_id: id,
+            })
+            .expect("to image");
+        let spread = &session.project.spreads[1];
+        assert!(spread.find_text_slot(id).is_none());
+        assert_eq!(spread.find_image_slot(id).expect("image slot").grid, grid);
+    }
 
     #[test]
     fn one_gesture_is_one_undo_step() {

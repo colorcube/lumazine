@@ -258,10 +258,9 @@ pub fn solve_spread_layout(
     }
 
     let mut text_rects = Vec::with_capacity(spread.text_slots.len());
+    // Hidden text slots are laid out too (the editor shows them faintly); the renderers skip
+    // them in print.
     for tslot in &spread.text_slots {
-        if !tslot.visible {
-            continue;
-        }
         let crosses = tslot.grid.crosses_gutter(project.page_grid_cols);
         let rect_mm = project_grid_rect_mm(
             tslot.grid,

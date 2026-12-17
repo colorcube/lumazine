@@ -26,8 +26,8 @@ use i18n::tr;
 use lumaprint_cms::{IccProfile, RenderingIntent};
 use lumaprint_color::ImageBuffer16;
 use lumaprint_geom::{
-    AxisAlign, DisplayUnit, FRAME_ZOOM_MAX, RectMm, SizeMm, frame_pan_after_drag,
-    frame_zoom_after_wheel, place_image_in_frame,
+    AxisAlign, DisplayUnit, RectMm, SizeMm, frame_pan_after_drag, frame_zoom_after_wheel,
+    place_image_in_frame,
 };
 use lumaprint_i18n::{Language, set_language};
 use lumaprint_text::TextCursor;
@@ -40,18 +40,18 @@ use lumaprint_ui_kit::{
     dock_section, draw_dashed_line, draw_dashed_rect, draw_frame_guide, draw_resize_handles,
     draw_selection_frame, draw_sheet_rulers, fmt_mm, frame_align_controls, frame_align_menu,
     hit_test_resize_handles, image_action_strip, image_action_strip_frame, image_pool,
-    image_section_controls, left_dock, locale_slider, page_card_size, paint_add_card,
-    paint_page_card, paint_text_cursor, right_dock_header, rulers_toggle,
-    screen_calibration_window, slot_guides_toggle, softproof_menu_entries, softproof_toolbar,
-    sync_wayland_display_space, text_box_keyboard, text_box_pointer, text_format_bar,
-    undo_redo_button, zoom_combo, zoom_menu_entries,
+    image_section_controls, left_dock, page_card_size, paint_add_card, paint_page_card,
+    paint_text_cursor, right_dock_header, rulers_toggle, screen_calibration_window,
+    slot_guides_toggle, softproof_menu_entries, softproof_toolbar, sync_wayland_display_space,
+    text_box_keyboard, text_box_pointer, text_format_bar, undo_redo_button, zoom_combo,
+    zoom_menu_entries,
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
 };
 use lumazine_doc::{
     AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode,
-    PaperProfile, SlotId, TextAlign, TextSlotFormat, TextSlotRole, ZineGeometry, ZineProject,
+    PaperProfile, SlotId, TextAlign, TextSlotFormat, ZineGeometry, ZineProject,
 };
 use lumazine_engine::{ZineCommand, ZineSession};
 use lumazine_grid::{
@@ -309,6 +309,8 @@ pub struct LumaZineApp {
     /// Caret and selection of the text box being edited (`text_cursor_slot`).
     text_cursor: TextCursor,
     text_cursor_slot: Option<SlotId>,
+    /// Frame under the last right click (`true` for a text frame), for its context menu.
+    context_slot: Option<(SlotId, bool)>,
     last_applied_theme: Option<(ThemeKind, u32)>,
 }
 
@@ -413,6 +415,7 @@ impl LumaZineApp {
             text_textures: HashMap::new(),
             text_cursor: TextCursor::default(),
             text_cursor_slot: None,
+            context_slot: None,
             last_applied_theme: None,
         }
     }
@@ -790,12 +793,46 @@ impl LumaZineApp {
             self.view.zoom_out();
         }
 
-        if delete_pressed && let Some(slot_id) = self.selected_image_slot {
-            self.run_cmd(ZineCommand::AssignPhoto {
-                spread_index: self.active_spread,
-                slot_id,
-                asset_id: None,
+        // Delete: first the photo, then the empty frame itself.
+        if delete_pressed
+            && !ctx.wants_keyboard_input()
+            && let Some(slot_id) = self.selected_image_slot
+        {
+            if self.is_empty_image_slot(slot_id) {
+                self.run_cmd(ZineCommand::RemoveSlot {
+                    spread_index: self.active_spread,
+                    slot_id,
+                });
+                self.selected_image_slot = None;
+            } else {
+                self.run_cmd(ZineCommand::AssignPhoto {
+                    spread_index: self.active_spread,
+                    slot_id,
+                    asset_id: None,
+                });
+            }
+        }
+        // Typing into a selected empty frame makes it a text frame.
+        if self.canvas_mode == CanvasMode::SpreadEditor
+            && !ctx.wants_keyboard_input()
+            && let Some(slot_id) = self.selected_image_slot
+            && self.is_empty_image_slot(slot_id)
+        {
+            let typed: String = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Text(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect()
             });
+            if !typed.trim().is_empty() {
+                self.turn_into_text_frame(slot_id, typed);
+                // The typed text is in the frame now: the editor that starts in this frame
+                // must not insert it again.
+                ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
+            }
         }
         if trigger_undo && self.session.undo() {
             self.mark_all_previews_dirty();
@@ -1158,6 +1195,100 @@ impl LumaZineApp {
             },
         );
         Some((id, size))
+    }
+
+    /// Whether `slot_id` is an image frame without a photo on the active spread.
+    fn is_empty_image_slot(&self, slot_id: SlotId) -> bool {
+        self.session
+            .project
+            .spreads
+            .get(self.active_spread)
+            .and_then(|s| s.find_image_slot(slot_id))
+            .is_some_and(|s| s.asset_id.is_none())
+    }
+
+    /// Makes the empty image frame `slot_id` a text frame holding `text` and starts editing it.
+    fn turn_into_text_frame(&mut self, slot_id: SlotId, text: String) {
+        self.run_cmd(ZineCommand::ConvertImageSlotToText {
+            spread_index: self.active_spread,
+            slot_id,
+            text,
+        });
+        if self
+            .session
+            .project
+            .spreads
+            .get(self.active_spread)
+            .and_then(|s| s.find_text_slot(slot_id))
+            .is_some()
+        {
+            self.selected_image_slot = None;
+            self.editing_text_slot = Some(slot_id);
+            // Caret at the end of the text.
+            self.text_cursor_slot = None;
+        }
+    }
+
+    /// Context menu of an empty image frame.
+    fn empty_frame_menu(&mut self, ui: &mut Ui, slot_id: SlotId) {
+        if ui.button(tr!("T Make text frame")).clicked() {
+            self.turn_into_text_frame(slot_id, String::new());
+            ui.close_menu();
+        }
+        ui.separator();
+        self.delete_frame_button(ui, slot_id);
+    }
+
+    /// Context menu of a text frame.
+    fn text_frame_menu(&mut self, ui: &mut Ui, slot: &lumazine_doc::TextSlot) {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        if ui.button(tr!("✏ Edit text")).clicked() {
+            self.selected_image_slot = None;
+            self.editing_text_slot = Some(slot.id);
+            ui.close_menu();
+        }
+        let visibility = if slot.visible {
+            tr!("👁 Hide text")
+        } else {
+            tr!("👁 Show text")
+        };
+        if ui.button(visibility).clicked() {
+            self.run_cmd(ZineCommand::UpdateTextSlot {
+                spread_index: self.active_spread,
+                slot_id: slot.id,
+                text: slot.text.clone(),
+                visible: !slot.visible,
+            });
+            ui.close_menu();
+        }
+        if slot.text.trim().is_empty() && ui.button(tr!("🖼 Make image frame")).clicked() {
+            if self.editing_text_slot == Some(slot.id) {
+                self.editing_text_slot = None;
+            }
+            self.run_cmd(ZineCommand::ConvertTextSlotToImage {
+                spread_index: self.active_spread,
+                slot_id: slot.id,
+            });
+            ui.close_menu();
+        }
+        ui.separator();
+        self.delete_frame_button(ui, slot.id);
+    }
+
+    fn delete_frame_button(&mut self, ui: &mut Ui, slot_id: SlotId) {
+        if ui.button(tr!("🗑 Delete frame")).clicked() {
+            self.run_cmd(ZineCommand::RemoveSlot {
+                spread_index: self.active_spread,
+                slot_id,
+            });
+            if self.selected_image_slot == Some(slot_id) {
+                self.selected_image_slot = None;
+            }
+            if self.editing_text_slot == Some(slot_id) {
+                self.editing_text_slot = None;
+            }
+            ui.close_menu();
+        }
     }
 
     /// Edits the text box `slot` on the canvas: caret and selection with mouse and keyboard,
@@ -2224,6 +2355,7 @@ impl LumaZineApp {
                             .or_else(|| resp.interact_pointer_pos());
                         let mut clicked_image_slot: Option<SlotId> = None;
                         let mut clicked_text_slot: Option<SlotId> = None;
+                        let mut text_hit_rects: Vec<(SlotId, Rect)> = Vec::new();
                         let mut clicked_selected_handle = false;
                         let mut inline_text_editor_rect: Option<(SlotId, Rect, lumaprint_geom::RectMm)> =
                             None;
@@ -2488,9 +2620,8 @@ impl LumaZineApp {
                                     }
                         }
 
-                        // Start drag-to-create a new image slot on empty grid area when 12x12 grid is visible
-                        if self.show_grid_lines
-                            && !hit_any_slot
+                        // Drag on an empty area creates a new frame (snapped to the grid, shown or not)
+                        if !hit_any_slot
                             && resp.drag_started()
                             && self.grid_drag.is_none()
                             && self.active_drag.is_none()
@@ -2686,6 +2817,7 @@ impl LumaZineApp {
                             };
                             let is_editing = self.editing_text_slot == Some(tslot.id);
                             let is_hovered = pointer_pos.is_some_and(|p| r.contains(p));
+                            text_hit_rects.push((tslot.id, r));
 
                             // Text frames: same blue selection while editing as image frames;
                             // violet guide + 'T' badge on hover keep them distinct from image frames.
@@ -2745,7 +2877,12 @@ impl LumaZineApp {
                                             tex,
                                             Rect::from_min_size(r.min, size_px / ppp),
                                             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                            Color32::WHITE,
+                                            // Hidden text (not printed) stays faintly visible for editing.
+                                            if tslot.visible {
+                                                Color32::WHITE
+                                            } else {
+                                                Color32::WHITE.gamma_multiply(0.3)
+                                            },
                                         );
                                     }
                                 }
@@ -2770,6 +2907,17 @@ impl LumaZineApp {
                                 self.selected_image_slot = None;
                                 self.editing_text_slot = None;
                             }
+                        }
+
+                        // Double click into an empty image frame: it becomes a text frame.
+                        if resp.double_clicked()
+                            && let Some(pos) = resp.interact_pointer_pos()
+                            && !text_hit_rects.iter().any(|(_, r)| r.contains(pos))
+                            && let Some(&(sid, _)) =
+                                self.last_canvas_slot_rects.iter().find(|(_, r)| r.contains(pos))
+                            && self.is_empty_image_slot(sid)
+                        {
+                            self.turn_into_text_frame(sid, String::new());
                         }
 
                         // Edit the selected text box directly on the page (caret, selection,
@@ -2890,15 +3038,37 @@ impl LumaZineApp {
                                 }
                             }
 
-                        // Select slot under right-click before opening context menu
+                        // Frame under the right click (text frames lie above image frames)
                         if resp.secondary_clicked()
                             && let Some(pos) = resp.interact_pointer_pos()
-                                && let Some(&(sid, _)) =
-                                    self.last_canvas_slot_rects.iter().find(|(_, r)| r.contains(pos))
-                                {
-                                    self.selected_image_slot = Some(sid);
-                                    self.editing_text_slot = None;
-                                }
+                        {
+                            self.context_slot = text_hit_rects
+                                .iter()
+                                .find(|(_, r)| r.contains(pos))
+                                .map(|(id, _)| (*id, true))
+                                .or_else(|| {
+                                    self.last_canvas_slot_rects
+                                        .iter()
+                                        .find(|(_, r)| r.contains(pos))
+                                        .map(|(id, _)| (*id, false))
+                                });
+                            if let Some((sid, false)) = self.context_slot {
+                                self.selected_image_slot = Some(sid);
+                                self.editing_text_slot = None;
+                            }
+                        }
+                        if let Some((tid, true)) = self.context_slot {
+                            if let Some(tslot) = self
+                                .session
+                                .project
+                                .spreads
+                                .get(self.active_spread)
+                                .and_then(|s| s.find_text_slot(tid))
+                                .cloned()
+                            {
+                                resp.context_menu(|ui| self.text_frame_menu(ui, &tslot));
+                            }
+                        } else
 
                         // LumaPrint-matched image context menu on canvas slot (with icons, no radio buttons)
                         if let Some(slot_id) = self.selected_image_slot
@@ -2909,9 +3079,13 @@ impl LumaZineApp {
                                 .get(self.active_spread)
                                 .and_then(|s| s.find_image_slot(slot_id))
                                 .cloned()
-                                && slot.asset_id.is_some() {
+                                {
                                     resp.context_menu(|ui| {
                                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                                        if slot.asset_id.is_none() {
+                                            self.empty_frame_menu(ui, slot_id);
+                                            return;
+                                        }
                                         let fit_lbl = if self.default_image_fit == ImageFit::Fit {
                                             tr!("📐 Fit image (default)")
                                         } else {
@@ -3034,6 +3208,7 @@ impl LumaZineApp {
                                             });
                                             ui.close_menu();
                                         }
+                                        self.delete_frame_button(ui, slot_id);
                                     });
                                 }
                     }
@@ -3199,6 +3374,15 @@ impl LumaZineApp {
                 align_active: ui.memory(|m| m.is_popup_open(align_popup_id)),
             };
             let out = image_action_strip(ui, &t, state);
+            if !enabled {
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(tr!(
+                        "Empty frame: drop a photo in, or double-click / type for text"
+                    ))
+                    .color(t.text_dim),
+                );
+            }
             let action = out.action;
             if let (Some(r), Some(s)) = (out.crop_response.as_ref(), active_slot.as_ref()) {
                 if !enabled {
@@ -3428,14 +3612,6 @@ impl LumaZineApp {
                             true,
                             true,
                             Self::ui_section_layout,
-                        );
-                        self.draw_dock_section(
-                            ui,
-                            "slots",
-                            tr!("Slot & Text Slots"),
-                            true,
-                            false,
-                            Self::ui_section_slots_and_text,
                         );
                     }
                     SettingsTab::Output => {
@@ -3770,205 +3946,6 @@ impl LumaZineApp {
             });
         if changed {
             self.run_cmd(ZineCommand::SetDefaultMargins(m));
-        }
-    }
-
-    fn ui_section_slots_and_text(&mut self, ui: &mut Ui) {
-        let t = self.tokens;
-
-        ui.horizontal_wrapped(|ui| {
-            let page_cols = self.session.project.page_grid_cols;
-            let col_off = match self.active_page_side {
-                PageSide::Left => 0,
-                PageSide::Right => page_cols,
-            };
-            if ui.small_button(tr!("➕ Image frame")).clicked() {
-                let grid =
-                    GridRect::new(col_off + 2, 2, 8.min(page_cols.saturating_sub(2)).max(1), 8);
-                self.run_cmd(ZineCommand::AddImageSlot {
-                    spread_index: self.active_spread,
-                    grid,
-                });
-                if let Some(id) = self
-                    .session
-                    .project
-                    .spreads
-                    .get(self.active_spread)
-                    .and_then(|s| s.image_slots.last())
-                    .map(|s| s.id)
-                {
-                    self.selected_image_slot = Some(id);
-                    self.editing_text_slot = None;
-                }
-            }
-            if ui.small_button(tr!("➕ Text frame")).clicked() {
-                let grid = GridRect::new(col_off + 1, 9, page_cols.saturating_sub(2).max(2), 2);
-                self.run_cmd(ZineCommand::AddTextSlot {
-                    spread_index: self.active_spread,
-                    role: TextSlotRole::Caption,
-                    grid,
-                    text: tr!("New text").to_string(),
-                });
-                if let Some(id) = self
-                    .session
-                    .project
-                    .spreads
-                    .get(self.active_spread)
-                    .and_then(|s| s.text_slots.last())
-                    .map(|s| s.id)
-                {
-                    self.editing_text_slot = Some(id);
-                    self.selected_image_slot = None;
-                }
-            }
-            let active_any = self.selected_image_slot.or(self.editing_text_slot);
-            if ui
-                .add_enabled(
-                    active_any.is_some(),
-                    egui::Button::new(tr!("🗑 Delete frame")).small(),
-                )
-                .clicked()
-                && let Some(id) = active_any
-            {
-                self.run_cmd(ZineCommand::RemoveSlot {
-                    spread_index: self.active_spread,
-                    slot_id: id,
-                });
-                if self.selected_image_slot == Some(id) {
-                    self.selected_image_slot = None;
-                }
-                if self.editing_text_slot == Some(id) {
-                    self.editing_text_slot = None;
-                }
-            }
-        });
-        ui.add_space(4.0);
-
-        if let Some(slot_id) = self.selected_image_slot {
-            if let Some(slot) = self
-                .session
-                .project
-                .spreads
-                .get(self.active_spread)
-                .and_then(|s| s.find_image_slot(slot_id))
-                .cloned()
-            {
-                let mut g = slot.grid;
-                let max_cols = self.session.project.page_grid_cols.saturating_mul(2);
-                let max_rows = self.session.project.page_grid_rows;
-                let mut g_changed = false;
-                egui::Grid::new("slot_grid_edit")
-                    .num_columns(2)
-                    .show(ui, |ui| {
-                        ui.label(tr!("Col / Span:"));
-                        ui.horizontal(|ui| {
-                            g_changed |= ui
-                                .add(
-                                    egui::DragValue::new(&mut g.col)
-                                        .range(0..=max_cols.saturating_sub(1)),
-                                )
-                                .changed();
-                            g_changed |= ui
-                                .add(egui::DragValue::new(&mut g.col_span).range(1..=max_cols))
-                                .changed();
-                        });
-                        ui.end_row();
-                        ui.label(tr!("Row / Span:"));
-                        ui.horizontal(|ui| {
-                            g_changed |= ui
-                                .add(
-                                    egui::DragValue::new(&mut g.row)
-                                        .range(0..=max_rows.saturating_sub(1)),
-                                )
-                                .changed();
-                            g_changed |= ui
-                                .add(egui::DragValue::new(&mut g.row_span).range(1..=max_rows))
-                                .changed();
-                        });
-                        ui.end_row();
-                    });
-                if g_changed {
-                    self.run_cmd(ZineCommand::ResizeImageSlot {
-                        spread_index: self.active_spread,
-                        slot_id,
-                        new_grid: GridRect::new(g.col, g.row, g.col_span, g.row_span),
-                    });
-                }
-
-                let mut zoom = slot.zoom;
-                let mut pan_x = slot.pan_x;
-                let mut pan_y = slot.pan_y;
-                let mut crop_changed = false;
-                crop_changed |= ui
-                    .add(locale_slider(&mut zoom, 1.0..=FRAME_ZOOM_MAX as f32).text("Zoom"))
-                    .changed();
-                crop_changed |= ui
-                    .add(locale_slider(&mut pan_x, -1.0..=1.0).text(tr!("Pan X")))
-                    .changed();
-                crop_changed |= ui
-                    .add(locale_slider(&mut pan_y, -1.0..=1.0).text(tr!("Pan Y")))
-                    .changed();
-                if crop_changed {
-                    self.run_cmd(ZineCommand::UpdateSlotCrop {
-                        spread_index: self.active_spread,
-                        slot_id,
-                        fit: slot.fit,
-                        pan_x,
-                        pan_y,
-                        zoom,
-                        rotation_quarter_turns: slot.rotation_quarter_turns,
-                        flip_horizontal: slot.flip_horizontal,
-                        flip_vertical: slot.flip_vertical,
-                    });
-                }
-            }
-        } else {
-            ui.label(
-                RichText::new(tr!("Click an image slot on canvas."))
-                    .small()
-                    .color(t.text_dim),
-            );
-        }
-
-        let text_slots = self
-            .session
-            .project
-            .spreads
-            .get(self.active_spread)
-            .map(|s| s.text_slots.clone())
-            .unwrap_or_default();
-
-        if !text_slots.is_empty() {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(tr!("Text Slots (click violet T-frame to edit directly)"))
-                    .small()
-                    .color(TEXT_FRAME_COLOR),
-            );
-            for ts in text_slots {
-                card_frame(&t).show(ui, |ui| {
-                    let mut visible = ts.visible;
-                    let text = ts.text.clone();
-                    let mut changed = false;
-                    ui.horizontal(|ui| {
-                        changed |= ui
-                            .checkbox(&mut visible, format!("T {:?}", ts.role))
-                            .changed();
-                        if visible && ui.small_button(tr!("Edit on page")).clicked() {
-                            self.editing_text_slot = Some(ts.id);
-                            self.selected_image_slot = None;
-                        }
-                    });
-                    if changed {
-                        self.run_cmd(ZineCommand::UpdateTextSlot {
-                            spread_index: self.active_spread,
-                            slot_id: ts.id,
-                            text,
-                            visible,
-                        });
-                    }
-                });
-            }
         }
     }
 
@@ -4462,18 +4439,18 @@ fn buffer16_to_color_image(buf: &ImageBuffer16) -> ColorImage {
     ColorImage::from_rgb([buf.width as usize, buf.height as usize], &rgb8)
 }
 
-/// Computes the `✥` move-handle pill rect placed cleanly clear of the top-center `N` resize handle.
+/// Computes the move-handle pill rect placed cleanly clear of the top-center `N` resize handle.
 fn move_handle_rect(r_scr: Rect, canvas_rect: Rect) -> Rect {
     let y = if r_scr.top() - canvas_rect.top() >= 28.0 {
         r_scr.top() - 21.0
     } else {
         (r_scr.top() + 21.0).min(r_scr.center().y)
     };
-    Rect::from_center_size(Pos2::new(r_scr.center().x, y), Vec2::new(26.0, 17.0))
+    Rect::from_center_size(Pos2::new(r_scr.center().x, y), Vec2::new(30.0, 22.0))
 }
 
-/// Paints the `✥` move-handle pill with hover enlargement & contrast highlight.
-/// Move grip above a selected frame, styled like the resize handles.
+/// Move grip above a selected frame, styled like the resize handles: a pill with a painted
+/// four-way arrow in its center, enlarged and inverted on hover.
 fn draw_move_handle(p: &egui::Painter, mv_rect: Rect, hover_pos: Option<Pos2>) {
     let is_hovered = hover_pos.is_some_and(|h| mv_rect.expand(6.0).contains(h));
     let draw_r = if is_hovered {
@@ -4493,13 +4470,25 @@ fn draw_move_handle(p: &egui::Painter, mv_rect: Rect, hover_pos: Option<Pos2>) {
         Stroke::new(1.6_f32, rim),
         StrokeKind::Middle,
     );
-    p.text(
-        draw_r.center(),
-        Align2::CENTER_CENTER,
-        "✥",
-        FontId::proportional(11.0),
-        rim,
-    );
+    paint_move_arrows(p, draw_r.center(), 7.0, rim);
+}
+
+/// Four-way arrow (move symbol) of half size `r` around `c`.
+fn paint_move_arrows(p: &egui::Painter, c: Pos2, r: f32, color: Color32) {
+    let stroke = Stroke::new(1.6_f32, color);
+    p.line_segment([c - Vec2::new(r, 0.0), c + Vec2::new(r, 0.0)], stroke);
+    p.line_segment([c - Vec2::new(0.0, r), c + Vec2::new(0.0, r)], stroke);
+    let head = 3.2;
+    for dir in [Vec2::X, -Vec2::X, Vec2::Y, -Vec2::Y] {
+        let tip = c + dir * (r + 0.8);
+        let side = Vec2::new(-dir.y, dir.x) * head;
+        let base = tip - dir * head;
+        p.add(egui::Shape::convex_polygon(
+            vec![tip, base + side, base - side],
+            color,
+            Stroke::NONE,
+        ));
+    }
 }
 
 /// Computes the snapped target `GridRect` during an interactive 8-handle resize.
@@ -4938,5 +4927,110 @@ mod tests {
         let _ = ctx.run(frame(2.1, vec![]), |ctx| app.render_ui(ctx));
         assert_eq!(app.editing_text_slot, None);
         assert!(!ctx.wants_keyboard_input());
+    }
+
+    #[test]
+    fn empty_frames_become_text_frames_or_are_deleted() {
+        let mut app = LumaZineApp::new();
+        let ctx = Context::default();
+        let frame = |time: f64, events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1520.0, 960.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let key = |key: Key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let new_empty_frame = |app: &mut LumaZineApp| {
+            let spread = app.active_spread;
+            app.run_cmd(ZineCommand::AddImageSlot {
+                spread_index: spread,
+                grid: GridRect::new(1, 9, 2, 2),
+            });
+            app.session.project.spreads[spread]
+                .image_slots
+                .last()
+                .map(|s| s.id)
+                .expect("new frame")
+        };
+        let _ = ctx.run(frame(0.0, vec![]), |ctx| app.render_ui(ctx));
+
+        // Typing into a selected empty frame turns it into a text frame and keeps editing.
+        let id = new_empty_frame(&mut app);
+        app.selected_image_slot = Some(id);
+        let _ = ctx.run(frame(0.1, vec![egui::Event::Text("Hi".into())]), |ctx| {
+            app.render_ui(ctx);
+        });
+        let spread = &app.session.project.spreads[app.active_spread];
+        assert!(spread.find_image_slot(id).is_none());
+        assert_eq!(
+            spread.find_text_slot(id).map(|t| t.text.as_str()),
+            Some("Hi")
+        );
+        assert_eq!(app.editing_text_slot, Some(id));
+        let _ = ctx.run(frame(0.2, vec![]), |ctx| app.render_ui(ctx));
+        let _ = ctx.run(frame(0.3, vec![egui::Event::Text("!".into())]), |ctx| {
+            app.render_ui(ctx);
+        });
+        let text = |app: &LumaZineApp| {
+            app.session.project.spreads[app.active_spread]
+                .find_text_slot(id)
+                .map(|t| t.text.clone())
+        };
+        assert_eq!(text(&app).as_deref(), Some("Hi!"));
+        let _ = ctx.run(frame(0.4, vec![key(Key::Escape)]), |ctx| app.render_ui(ctx));
+        let _ = ctx.run(frame(0.5, vec![]), |ctx| app.render_ui(ctx));
+        assert_eq!(app.editing_text_slot, None);
+
+        // Delete removes an empty frame.
+        let id = new_empty_frame(&mut app);
+        app.selected_image_slot = Some(id);
+        let _ = ctx.run(frame(1.0, vec![key(Key::Delete)]), |ctx| app.render_ui(ctx));
+        let spread = &app.session.project.spreads[app.active_spread];
+        assert!(spread.find_image_slot(id).is_none());
+        assert_eq!(app.selected_image_slot, None);
+
+        // A double click into an empty frame starts a text frame (text frames above it would
+        // take the click, so the spread has none here).
+        let spread = app.active_spread;
+        app.session.project.spreads[spread].text_slots.clear();
+        let id = new_empty_frame(&mut app);
+        let _ = ctx.run(frame(2.0, vec![]), |ctx| app.render_ui(ctx));
+        let Some(pos) = app
+            .last_canvas_slot_rects
+            .iter()
+            .find(|(sid, _)| *sid == id)
+            .map(|(_, r)| r.center())
+        else {
+            panic!("frame on the canvas");
+        };
+        let click = |pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut t = 2.1;
+        for _ in 0..2 {
+            let _ = ctx.run(
+                frame(t, vec![egui::Event::PointerMoved(pos), click(true)]),
+                |ctx| app.render_ui(ctx),
+            );
+            let _ = ctx.run(frame(t + 0.05, vec![click(false)]), |ctx| {
+                app.render_ui(ctx);
+            });
+            t += 0.1;
+        }
+        let spread = &app.session.project.spreads[app.active_spread];
+        assert!(
+            spread.find_text_slot(id).is_some(),
+            "double click made a text frame"
+        );
+        assert_eq!(app.editing_text_slot, Some(id));
     }
 }
