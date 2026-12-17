@@ -55,93 +55,36 @@ Formatierungsmöglichkeiten sollten direkt über der Textbox eingeblendet werden
 - Stufe 2: Bearbeiten direkt auf dem Bogen. Cursor und Auswahl in der Druckschrift (Maus, Doppelklick = Wort, Tastatur inkl. Wort-/Zeilensprünge, Zwischenablage, IME), Tipp-Folgen als ein Undo-Schritt. Formatleiste in der Aktionsleiste über dem Bogen (Bild aktiv: Bildaktionen, Text aktiv: Formatleiste, sonst leer – gleiche Höhe): Schrift (mit Suche), Schnitt (echte Schnitte der Schrift, auch variable Schriften, z. B. Light, SemiBold Italic, Condensed), Größe, „Anpassen“ (an Rahmen), links/mitte/rechts, oben/mitte/unten, Farbe. Die Texteingabe im Layout-Panel ist entfallen.
 - Rahmen anlegen: Ziehen auf freier Fläche (mit oder ohne eingeblendetes Raster) legt einen leeren Rahmen an, der Inhalt bestimmt den Typ – Foto hineinziehen = Bildrahmen, Doppelklick oder Lostippen = Textrahmen. Kontextmenü: leerer Rahmen „Als Textrahmen“, leerer Textrahmen „Als Bildrahmen“, Text bearbeiten / aus- und einblenden, „Rahmen löschen“ (auch bei Bildrahmen). Entf entfernt erst das Foto, dann den leeren Rahmen. Ausgeblendete Texte erscheinen auf dem Bogen blass (werden nicht gedruckt). Der Dock-Abschnitt „Rahmen & Text-Slots“ ist entfallen (Anlegen, Größe/Spanne, Pan, Textliste – alles direkt auf dem Bogen).
 
-**Nächster Schritt – Formatvorlagen:** Vorlagen im Projekt (Name + Format; Start: Fließtext, Titel, Untertitel, Bildunterschrift, Kolophon – ersetzen die heutigen Rollen). Jeder Textrahmen hat eine Vorlage (Auswahl links in der Formatleiste); lokale Änderungen sind Abweichungen pro Eigenschaft („Titel +“), mit „Vorlage aktualisieren“ und „Zurücksetzen“. Pflege im Dock (neu, „Neu aus Auswahl“, umbenennen, löschen).
+- Formatvorlagen (umgesetzt): Vorlagen im Projekt (Name + Format; Start: Fließtext, Titel, Untertitel, Bildunterschrift, Kolophon – ersetzen die heutigen Rollen). Jeder Textrahmen hat eine Vorlage (Auswahl links in der Formatleiste); lokale Änderungen sind Abweichungen pro Eigenschaft („Titel +“), mit „Vorlage aktualisieren“ und „Zurücksetzen“. Pflege im Dock unter Layout → Formatvorlagen (wählen, umbenennen, Format bearbeiten, neu, löschen; Anzahl der Textboxen je Vorlage). Abweichungen werden nicht gespeichert, sondern ergeben sich aus dem Vergleich mit der Vorlage; ändert sich die Vorlage, übernehmen die Boxen den neuen Wert dort, wo sie noch den alten hatten. Alte Projekte bekommen die Standardvorlagen nach Rolle und behalten ihr Aussehen. Neue freie Textrahmen starten als Fließtext.
 
 **Offen (Stufe 3):** Schriftnamen in ihrer eigenen Schrift anzeigen; zuletzt/im Projekt verwendete Schriften oben; LumaPrint-Bildunterschriften auf `lumaprint-text` umstellen.
 
 
-# Notizen
+## Diverses
 
-## Ermittlung physische Bildschirmgröße
+Selectboxen in Formatleiste sind nicht gleich hoch.
 
-Ja, das geht auch unter Wayland – allerdings hängen die Zuverlässigkeit und der genaue Weg davon ab, was der jeweilige Wayland-Compositor über das `wl_output`-Protokoll meldet.
+Docks sollten besser formatiert werden. LumaPrint verwendet dafür eine tabellarische Anordnung.
 
-### 1. Der direkte Weg über `winit` (und `egui` / `eframe`)
+Laypout>Formatvorlagen  funktioniert, sieht aber etwa unordentlich aus.
 
-`winit` kapselt die `wl_output`-Events (insbesondere `wl_output::Event::Geometry`) bereits. Allerdings liefert `winit` die Größe nur in **logischen oder physischen Pixeln**, nicht direkt in Millimetern.
+Markenund Bund-Regel Selecboxen zeigen den Wert, nicht die Übersetzung des ausgewählten Eintrags.
 
-**Innerhalb von `egui` (z. B. in `eframe::App::update`):**
-Du kannst die aktuelle Pixelgröße und den Skalierungsfaktor über den `egui::Context` abfragen:
+Sollte Außenrand als minimalen Wert denDrucker-Rand haben?
 
-```rust
-fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-  ctx.input(|i| {
-    // Skalierungsfaktor (z. B. 1.0, 1.5, 2.0)
-    let pixels_per_point = i.pixels_per_point();
+Anwenden von Seitenlayouts (Rahmen-Vorhgaben) ist unabhängig vom Raster und soll eineigener Abschnitt im Dock sein. Außerdem ist die Nutzung etwas unklar und sollte überdacht werden.
 
-    // Größe des gesamten Monitors in logischen Punkten (Points)
-    if let Some(monitor_size_pts) = i.viewport().monitor_size {
-      // Umrechnung in physische Pixel:
-      let physical_width_px = monitor_size_pts.x * pixels_per_point;
-      let physical_height_px = monitor_size_pts.y * pixels_per_point;
-    }
-  });
-}
-```
+Die grüne Box um das Mittelblatt Thumbnail ist zuviel. Es gibt dort schonb einen Stern.
 
-**Direkt über `winit` (falls du `winit` selbst verwaltest):**
-Über `window.current_monitor()` oder `event_loop.available_monitors()` erhältst du ein `MonitorHandle`:
+Wenn das Raster an ist (Blöcke oder Linien), dann sind die Rahmen Linien kaum zu sehen.
 
-```rust
-if let Some(monitor) = window.current_monitor() {
-  let physical_size = monitor.size(); // winit::dpi::PhysicalSize<u32>
-  let scale_factor = monitor.scale_factor(); // f64
-}
-```
+## Theme, Farben und aktiv Status
 
----
+Darstellung der aktiven Optionen wie "Rahmen anzeigen", oder "Raster anzeigen" sollten besser so aussehen wie die anderen aktiven Optionen wie "Doppelseite". Die ausgegrauten Icons sind verwirrend und wirken wie Optionen die nicht verfügbar sind.
 
-### 2. Physische Abmessungen in Millimetern (Zoll / DPI)
+"Anpassen" Button in Formatierungsleiste ist schwarz mit KDE Theme. Bildd Aktionsicons sind schwarz mit KDE Theme.
 
-`winit` verwirft die Millimeter-Angaben (`physical_width`, `physical_height`), die Wayland eigentlich übermittelt, und berechnet daraus nur intern den `scale_factor`. Wenn du die **echte physische Größe in Millimetern** (z. B. für ein maßstabsgetreues Lineal auf dem Bildschirm) benötigst, hast du unter Wayland zwei Möglichkeiten:
+Die ausgegraute Darstellung im Bildaktionsleiste kann entfallen. Der aktuelle aktive Modus wird unterstrichen. Das reicht.
 
-#### Option A: Direkt über `wayland-client` (`wl_output`)
-Da `winit` unter Wayland ohnehin `wayland-client` nutzt, kannst du eine eigene Wayland-Verbindung aufbauen (oder den bestehenden Display-Handle über `raw-window-handle` anzapfen) und auf `wl_output` lauschen. Das Event `wl_output::Event::Geometry` liefert exakt `physical_width` und `physical_height` in Millimetern.
+Die Nutzung von Theme Farben schein ziemlich durcheinander. 
 
-#### Option B: Auslesen der EDID-Daten über `/sys/class/drm` (Linux-spezifisch)
-Unter Linux legt der Kernel die <Expansion term="EDID">Extended Display Identification Data – ein Datenblock im Monitor, der Hersteller, Auflösung und physische Panel-Maße enthält.</Expansion> jedes angeschlossenen Monitors im Dateisystem ab. Das funktioniert völlig unabhängig davon, ob Wayland, X11 oder ein TTY läuft:
-
-```rust
-use std::fs;
-
-fn get_monitors_mm_from_sysfs() -> Vec<(String, u32, u32)> {
-  let mut results = Vec::new();
-  if let Ok(entries) = fs::read_dir("/sys/class/drm") {
-    for entry in entries.flatten() {
-      let path = entry.path();
-      let edid_path = path.join("edid");
-      if let Ok(edid) = fs::read(&edid_path) {
-        // Im EDID-Standard stehen Breite und Höhe in cm an Byte 21 und 22
-        if edid.len() >= 23 && edid[21] > 0 && edid[22] > 0 {
-          let width_mm = (edid[21] as u32) * 10;
-          let height_mm = (edid[22] as u32) * 10;
-          let name = entry.file_name().to_string_lossy().into_owned();
-          results.push((name, width_mm, height_mm));
-        }
-      }
-    }
-  }
-  results
-}
-```
-*(Hinweis: Für genauere Millimeter-Werte statt Zentimeter müsste man zusätzlich die Detailed Timing Descriptors ab Byte 54 im EDID-Block parsen – dafür gibt es Crates wie `edid-rs`.)*
-
----
-
-### 3. Einschränkungen unter Wayland
-
-Auch wenn Wayland das Protokoll dafür hat, gibt es in der Praxis drei Fallstricke:
-
-* **0×0 mm bei virtuellen Displays oder fehlerhafter EDID:** Manche Monitore (insbesondere TVs über HDMI, Beamer oder virtuelle Displays in VMs) melden in ihrer EDID `0 mm × 0 mm`. Der Compositor reicht diesen Wert dann unverändert durch.
-* **Zuordnung Fenster ↔ Monitor:** Unter Wayland weiß eine Anwendung aus Sicherheitsgründen nicht, wo exakt ihr Fenster auf dem globalen Desktop liegt. Du erfährst über `wl_surface::Event::Enter` lediglich, *auf welchem* Output (Monitor) sich dein Fenster gerade befindet (oder überlappt), und kannst dann dessen `wl_output`-Daten heranziehen.
-* **XWayland:** Falls deine `egui`-App nicht nativ auf Wayland, sondern über XWayland läuft, meldet der X-Server oft nur eine einzige große virtuelle Bildschirmfläche, deren physische Maße aus einem festen Standard-DPI-Wert (meist 96 DPI) zurückgerechnet werden. Stelle sicher, dass `winit` mit dem Feature `wayland` kompiliert wird (was bei `eframe` standardmäßig aktiv ist).

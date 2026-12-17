@@ -51,7 +51,8 @@ pub use lumaprint_ui_kit::{
 };
 use lumazine_doc::{
     AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode,
-    PaperProfile, SlotId, TextAlign, TextSlotFormat, ZineGeometry, ZineProject,
+    PaperProfile, SlotId, TextAlign, TextFormatStyle, TextSlotFormat, TextStyleId, ZineGeometry,
+    ZineProject,
 };
 use lumazine_engine::{ZineCommand, ZineSession};
 use lumazine_grid::{
@@ -311,6 +312,9 @@ pub struct LumaZineApp {
     text_cursor_slot: Option<SlotId>,
     /// Frame under the last right click (`true` for a text frame), for its context menu.
     context_slot: Option<(SlotId, bool)>,
+    /// Format style chosen in the layout dock, and its name being edited.
+    selected_text_style: Option<TextStyleId>,
+    text_style_name: String,
     last_applied_theme: Option<(ThemeKind, u32)>,
 }
 
@@ -416,6 +420,8 @@ impl LumaZineApp {
             text_cursor: TextCursor::default(),
             text_cursor_slot: None,
             context_slot: None,
+            selected_text_style: None,
+            text_style_name: String::new(),
             last_applied_theme: None,
         }
     }
@@ -3267,7 +3273,8 @@ impl LumaZineApp {
 
     /// Action strip above the canvas, always the same height: the format bar while a text box
     /// is edited, the image actions while an image frame is selected, otherwise empty.
-    /// Format bar of the edited text box in the action strip.
+    /// Format bar of the edited text box in the action strip: its style (with *Update style* /
+    /// *Reset* when it deviates) and its format.
     fn draw_text_format_strip(&mut self, ui: &mut Ui, slot: &lumazine_doc::TextSlot) {
         let t = self.tokens;
         // Size *fit to frame* gives, from the text box as last drawn.
@@ -3275,48 +3282,202 @@ impl LumaZineApp {
             .auto_fit
             .then(|| self.text_textures.get(&slot.id).map(|c| c.style.size_pt))
             .flatten();
-        let mut format = TextFormat {
-            family: slot.font_family.clone(),
-            weight: slot.font_weight,
-            italic: slot.italic,
-            stretch: slot.font_stretch,
-            size_pt: slot.font_size_pt,
-            horizontal: match slot.align {
-                TextAlign::Left => AxisAlign::Start,
-                TextAlign::Center => AxisAlign::Center,
-                TextAlign::Right => AxisAlign::End,
-            },
-            vertical: slot.v_align,
-            auto_fit: slot.auto_fit,
-            color: [slot.color.r, slot.color.g, slot.color.b],
-        };
+        let mut format = kit_format(&slot.format());
         let changed = ui
-            .horizontal_centered(|ui| text_format_bar(ui, &t, &mut format, fitted))
+            .horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 14.0;
+                self.text_style_controls(ui, slot);
+                text_format_bar(ui, &t, &mut format, fitted)
+            })
             .inner;
         if changed {
             self.run_cmd(ZineCommand::SetTextSlotFormat {
                 spread_index: self.active_spread,
                 slot_id: slot.id,
-                format: TextSlotFormat {
-                    font_family: format.family,
-                    font_weight: format.weight,
-                    italic: format.italic,
-                    font_stretch: format.stretch,
-                    font_size_pt: format.size_pt,
-                    align: match format.horizontal {
-                        AxisAlign::Start => TextAlign::Left,
-                        AxisAlign::Center => TextAlign::Center,
-                        AxisAlign::End => TextAlign::Right,
-                    },
-                    v_align: format.vertical,
-                    auto_fit: format.auto_fit,
-                    color: lumaprint_color::Rgb8::new(
-                        format.color[0],
-                        format.color[1],
-                        format.color[2],
-                    ),
-                },
+                format: doc_format(&format),
             });
+        }
+    }
+
+    /// Style choice of a text box, with *+* and the buttons *Update style* and *Reset* when the
+    /// box deviates from its style.
+    fn text_style_controls(&mut self, ui: &mut Ui, slot: &lumazine_doc::TextSlot) {
+        let project = &self.session.project;
+        let current = slot.style.and_then(|id| project.text_style(id)).cloned();
+        let deviates = project.text_slot_deviates(slot);
+        let styles = project.text_styles.clone();
+        let mut label = current
+            .as_ref()
+            .map_or_else(|| "—".to_string(), style_label);
+        if deviates {
+            label.push_str(" +");
+        }
+        let mut cmd = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            egui::ComboBox::from_id_salt("text_slot_style")
+                .selected_text(label)
+                .width(140.0)
+                .show_ui(ui, |ui| {
+                    for style in &styles {
+                        if ui
+                            .selectable_label(slot.style == Some(style.id), style_label(style))
+                            .clicked()
+                        {
+                            cmd = Some(ZineCommand::SetTextSlotStyle {
+                                spread_index: self.active_spread,
+                                slot_id: slot.id,
+                                style: style.id,
+                            });
+                        }
+                    }
+                    ui.separator();
+                    if ui.button(tr!("➕ New style from this text")).clicked() {
+                        cmd = Some(ZineCommand::AddTextStyle {
+                            name: new_style_name(&styles),
+                            format: slot.format(),
+                            assign_to: Some((self.active_spread, slot.id)),
+                        });
+                    }
+                })
+                .response
+                .on_hover_text(tr!("Format style"));
+            if let Some(style) = current.as_ref().filter(|_| deviates) {
+                if ui
+                    .button("↻")
+                    .on_hover_text(tr!(
+                        "Update the style from this text (all text boxes with this style follow)"
+                    ))
+                    .clicked()
+                {
+                    cmd = Some(ZineCommand::UpdateTextStyle {
+                        style: style.id,
+                        format: slot.format(),
+                    });
+                }
+                if ui
+                    .button("↺")
+                    .on_hover_text(tr!("Reset to the style"))
+                    .clicked()
+                {
+                    cmd = Some(ZineCommand::SetTextSlotStyle {
+                        spread_index: self.active_spread,
+                        slot_id: slot.id,
+                        style: style.id,
+                    });
+                }
+            }
+        });
+        if let Some(cmd) = cmd {
+            let new_style = matches!(cmd, ZineCommand::AddTextStyle { .. });
+            self.run_cmd(cmd);
+            if new_style {
+                self.select_text_style(self.session.project.text_styles.last().map(|s| s.id));
+            }
+        }
+    }
+
+    /// Chooses the style shown in the layout dock.
+    fn select_text_style(&mut self, id: Option<TextStyleId>) {
+        self.selected_text_style = id;
+        self.text_style_name = id
+            .and_then(|id| self.session.project.text_style(id))
+            .map(style_label)
+            .unwrap_or_default();
+    }
+
+    /// Layout dock: the project's format styles – choose, rename, edit, add, delete.
+    fn ui_section_text_styles(&mut self, ui: &mut Ui) {
+        let t = self.tokens;
+        let styles = self.session.project.text_styles.clone();
+        if self
+            .selected_text_style
+            .is_some_and(|id| !styles.iter().any(|s| s.id == id))
+        {
+            self.select_text_style(None);
+        }
+        let uses: Vec<usize> = styles
+            .iter()
+            .map(|style| {
+                self.session
+                    .project
+                    .spreads
+                    .iter()
+                    .flat_map(|s| &s.text_slots)
+                    .filter(|t| t.style == Some(style.id))
+                    .count()
+            })
+            .collect();
+        for (style, n) in styles.iter().zip(uses) {
+            let selected = self.selected_text_style == Some(style.id);
+            let text = format!("{}   ({n})", style_label(style));
+            if ui.selectable_label(selected, text).clicked() {
+                self.select_text_style((!selected).then_some(style.id));
+            }
+        }
+        if ui.button(tr!("➕ New style")).clicked() {
+            let format = self
+                .selected_text_style
+                .and_then(|id| self.session.project.text_style(id))
+                .or_else(|| styles.first())
+                .map(|s| s.format.clone())
+                .unwrap_or_else(|| TextSlotFormat::for_role(lumazine_doc::TextSlotRole::Caption));
+            self.run_cmd(ZineCommand::AddTextStyle {
+                name: new_style_name(&styles),
+                format,
+                assign_to: None,
+            });
+            self.select_text_style(self.session.project.text_styles.last().map(|s| s.id));
+        }
+
+        let Some(style) = self
+            .selected_text_style
+            .and_then(|id| styles.iter().find(|s| s.id == id))
+            .cloned()
+        else {
+            ui.label(
+                RichText::new(tr!(
+                    "Choose a style to edit it. Text boxes with the style follow, except where they deviate (+)."
+                ))
+                .color(t.text_dim),
+            );
+            return;
+        };
+        ui.add_space(6.0);
+        ui.separator();
+        let name = ui.add(
+            egui::TextEdit::singleline(&mut self.text_style_name).hint_text(tr!("Style name")),
+        );
+        let new_name = self.text_style_name.trim().to_string();
+        if name.lost_focus() && !new_name.is_empty() && new_name != style_label(&style) {
+            self.run_cmd(ZineCommand::RenameTextStyle {
+                style: style.id,
+                name: new_name,
+            });
+        }
+        let mut format = kit_format(&style.format);
+        let changed = ui
+            .push_id(("text_style_format", style.id), |ui| {
+                ui.horizontal_wrapped(|ui| text_format_bar(ui, &t, &mut format, None))
+                    .inner
+            })
+            .inner;
+        if changed {
+            self.run_cmd(ZineCommand::UpdateTextStyle {
+                style: style.id,
+                format: doc_format(&format),
+            });
+        }
+        let can_delete = styles.len() > 1;
+        if ui
+            .add_enabled(can_delete, egui::Button::new(tr!("🗑 Delete style")))
+            .on_hover_text(tr!(
+                "Text boxes with this style keep their look and get Body text."
+            ))
+            .clicked()
+        {
+            self.run_cmd(ZineCommand::RemoveTextStyle(style.id));
+            self.select_text_style(None);
         }
     }
 
@@ -3612,6 +3773,14 @@ impl LumaZineApp {
                             true,
                             true,
                             Self::ui_section_layout,
+                        );
+                        self.draw_dock_section(
+                            ui,
+                            "text_styles",
+                            tr!("Text styles"),
+                            true,
+                            false,
+                            Self::ui_section_text_styles,
                         );
                     }
                     SettingsTab::Output => {
@@ -4404,6 +4573,7 @@ fn build_starter_project() -> ZineProject {
         next_slot_id: 1,
         photo_pool: lumazine_doc::PhotoPool::default(),
         print_setup: lumazine_doc::PrintSetup::default(),
+        text_styles: lumazine_doc::default_text_styles(),
     });
     let _ = lumazine_grid::apply_page_template(
         &mut proj,
@@ -4437,6 +4607,64 @@ fn build_starter_project() -> ZineProject {
 fn buffer16_to_color_image(buf: &ImageBuffer16) -> ColorImage {
     let rgb8 = buf.to_rgb8_vec();
     ColorImage::from_rgb([buf.width as usize, buf.height as usize], &rgb8)
+}
+
+/// Format of the kit's format bar from a text box format.
+fn kit_format(f: &TextSlotFormat) -> TextFormat {
+    TextFormat {
+        family: f.font_family.clone(),
+        weight: f.font_weight,
+        italic: f.italic,
+        stretch: f.font_stretch,
+        size_pt: f.font_size_pt,
+        horizontal: match f.align {
+            TextAlign::Left => AxisAlign::Start,
+            TextAlign::Center => AxisAlign::Center,
+            TextAlign::Right => AxisAlign::End,
+        },
+        vertical: f.v_align,
+        auto_fit: f.auto_fit,
+        color: [f.color.r, f.color.g, f.color.b],
+    }
+}
+
+/// Text box format from the kit's format bar.
+fn doc_format(f: &TextFormat) -> TextSlotFormat {
+    TextSlotFormat {
+        font_family: f.family.clone(),
+        font_weight: f.weight,
+        italic: f.italic,
+        font_stretch: f.stretch,
+        font_size_pt: f.size_pt,
+        align: match f.horizontal {
+            AxisAlign::Start => TextAlign::Left,
+            AxisAlign::Center => TextAlign::Center,
+            AxisAlign::End => TextAlign::Right,
+        },
+        v_align: f.vertical,
+        auto_fit: f.auto_fit,
+        color: lumaprint_color::Rgb8::new(f.color[0], f.color[1], f.color[2]),
+    }
+}
+
+/// Shown name of a style: the built-in styles in the UI language until renamed.
+fn style_label(style: &TextFormatStyle) -> String {
+    match style.name.as_str() {
+        "Body text" => tr!("Body text").to_string(),
+        "Title" => tr!("Title").to_string(),
+        "Subtitle" => tr!("Subtitle").to_string(),
+        "Caption" => tr!("Caption").to_string(),
+        "Colophon" => tr!("Colophon").to_string(),
+        name => name.to_string(),
+    }
+}
+
+/// *Style 1*, *Style 2* … – the first number no style uses.
+fn new_style_name(styles: &[TextFormatStyle]) -> String {
+    (1..)
+        .map(|n| tr!("Style {n}", n = n))
+        .find(|name| !styles.iter().any(|s| style_label(s) == *name))
+        .unwrap_or_default()
 }
 
 /// Computes the move-handle pill rect placed cleanly clear of the top-center `N` resize handle.
@@ -5032,5 +5260,45 @@ mod tests {
             "double click made a text frame"
         );
         assert_eq!(app.editing_text_slot, Some(id));
+    }
+
+    #[test]
+    fn text_styles_show_in_dock_and_strip() {
+        let mut app = LumaZineApp::new();
+        let ctx = Context::default();
+        let frame = |time: f64| egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1520.0, 960.0))),
+            time: Some(time),
+            ..Default::default()
+        };
+        app.settings_tab = SettingsTab::Layout;
+        let Some(slot) = app.session.project.spreads[0].text_slots.first().cloned() else {
+            panic!("cover has text");
+        };
+        let style = slot.style.expect("template text has a style");
+        app.select_text_style(Some(style));
+        app.editing_text_slot = Some(slot.id);
+        for i in 0..3 {
+            let _ = ctx.run(frame(f64::from(i) * 0.1), |ctx| app.render_ui(ctx));
+        }
+        assert_eq!(app.selected_text_style, Some(style));
+        assert!(!app.text_style_name.is_empty());
+
+        // Editing the style in the dock reaches the box.
+        let mut format = app
+            .session
+            .project
+            .text_style(style)
+            .map(|s| s.format.clone())
+            .expect("format");
+        format.font_size_pt += 3.0;
+        let size = format.font_size_pt;
+        app.run_cmd(ZineCommand::UpdateTextStyle { style, format });
+        let _ = ctx.run(frame(1.0), |ctx| app.render_ui(ctx));
+        let slot = app.session.project.spreads[0]
+            .find_text_slot(slot.id)
+            .cloned()
+            .expect("slot");
+        assert_eq!(slot.font_size_pt, size);
     }
 }

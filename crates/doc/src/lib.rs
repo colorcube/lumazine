@@ -581,6 +581,10 @@ pub struct TextSlot {
     pub auto_fit: bool,
     pub color: Rgb8,
     pub visible: bool,
+    /// Format style of the box ([`ZineProject::text_styles`]). The box keeps its own complete
+    /// format; where it differs from the style, it deviates (*Title +*).
+    #[serde(default)]
+    pub style: Option<TextStyleId>,
 }
 
 fn text_v_align_default() -> AxisAlign {
@@ -596,17 +600,106 @@ fn text_stretch_default() -> u16 {
 }
 
 /// Look of a text slot: one style for the whole box.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TextSlotFormat {
     pub font_family: String,
+    #[serde(default = "text_weight_default")]
     pub font_weight: u16,
+    #[serde(default)]
     pub italic: bool,
+    #[serde(default = "text_stretch_default")]
     pub font_stretch: u16,
     pub font_size_pt: f32,
     pub align: TextAlign,
+    #[serde(default = "text_v_align_default")]
     pub v_align: AxisAlign,
+    #[serde(default)]
     pub auto_fit: bool,
     pub color: Rgb8,
+}
+
+impl TextSlotFormat {
+    /// Starting format of a text slot with `role`.
+    #[must_use]
+    pub fn for_role(role: TextSlotRole) -> Self {
+        let (font_size_pt, align) = match role {
+            TextSlotRole::CoverTitle => (22.0, TextAlign::Center),
+            TextSlotRole::CoverSubtitle => (12.0, TextAlign::Center),
+            TextSlotRole::Caption => (8.5, TextAlign::Left),
+            TextSlotRole::Colophon | TextSlotRole::PageNumber => (8.0, TextAlign::Left),
+        };
+        Self {
+            font_family: String::from("Sans"),
+            font_weight: 400,
+            italic: false,
+            font_stretch: 5,
+            font_size_pt,
+            align,
+            v_align: AxisAlign::Start,
+            auto_fit: false,
+            color: Rgb8::new(30, 30, 30),
+        }
+    }
+
+    /// Takes over `new` where `self` still has the `old` value: a changed style reaches the
+    /// boxes, their own deviations stay.
+    fn follow(&mut self, old: &Self, new: &Self) {
+        fn field<T: PartialEq + Clone>(value: &mut T, old: &T, new: &T) {
+            if value == old {
+                *value = new.clone();
+            }
+        }
+        field(&mut self.font_family, &old.font_family, &new.font_family);
+        field(&mut self.font_weight, &old.font_weight, &new.font_weight);
+        field(&mut self.italic, &old.italic, &new.italic);
+        field(&mut self.font_stretch, &old.font_stretch, &new.font_stretch);
+        field(&mut self.font_size_pt, &old.font_size_pt, &new.font_size_pt);
+        field(&mut self.align, &old.align, &new.align);
+        field(&mut self.v_align, &old.v_align, &new.v_align);
+        field(&mut self.auto_fit, &old.auto_fit, &new.auto_fit);
+        field(&mut self.color, &old.color, &new.color);
+    }
+}
+
+/// Identifier of a text format style in a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TextStyleId(pub u32);
+
+/// Named text format (*Body text*, *Title*, *Caption* …) shared by text boxes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextFormatStyle {
+    pub id: TextStyleId,
+    /// Name as the user gave it; the built-in styles keep their English name (translated in
+    /// the UI until renamed).
+    pub name: String,
+    pub format: TextSlotFormat,
+}
+
+/// Built-in styles of a new project (and of projects from before styles).
+pub const BODY_TEXT_STYLE: TextStyleId = TextStyleId(1);
+const ROLE_STYLES: [(u32, &str, TextSlotRole); 4] = [
+    (2, "Title", TextSlotRole::CoverTitle),
+    (3, "Subtitle", TextSlotRole::CoverSubtitle),
+    (4, "Caption", TextSlotRole::Caption),
+    (5, "Colophon", TextSlotRole::Colophon),
+];
+
+#[must_use]
+pub fn default_text_styles() -> Vec<TextFormatStyle> {
+    let mut body = TextSlotFormat::for_role(TextSlotRole::Caption);
+    body.font_size_pt = 10.0;
+    let mut styles = vec![TextFormatStyle {
+        id: BODY_TEXT_STYLE,
+        name: String::from("Body text"),
+        format: body,
+    }];
+    styles.extend(ROLE_STYLES.iter().map(|(id, name, role)| TextFormatStyle {
+        id: TextStyleId(*id),
+        name: String::from(*name),
+        format: TextSlotFormat::for_role(*role),
+    }));
+    styles
 }
 
 impl TextSlot {
@@ -638,29 +731,25 @@ impl TextSlot {
     }
 
     pub fn new(id: SlotId, role: TextSlotRole, grid: GridRect, text: impl Into<String>) -> Self {
-        let (font_size_pt, align) = match role {
-            TextSlotRole::CoverTitle => (22.0, TextAlign::Center),
-            TextSlotRole::CoverSubtitle => (12.0, TextAlign::Center),
-            TextSlotRole::Caption => (8.5, TextAlign::Left),
-            TextSlotRole::Colophon => (8.0, TextAlign::Left),
-            TextSlotRole::PageNumber => (8.0, TextAlign::Center),
-        };
-        Self {
+        let mut slot = Self {
             id,
             role,
             grid,
             text: text.into(),
-            font_family: String::from("Sans"),
+            font_family: String::new(),
             font_weight: 400,
             italic: false,
             font_stretch: 5,
-            font_size_pt,
-            align,
+            font_size_pt: 10.0,
+            align: TextAlign::Left,
             v_align: AxisAlign::Start,
             auto_fit: false,
             color: Rgb8::new(30, 30, 30),
             visible: true,
-        }
+            style: None,
+        };
+        slot.set_format(TextSlotFormat::for_role(role));
+        slot
     }
 }
 
@@ -767,6 +856,9 @@ pub struct ZineProject {
     pub photo_pool: PhotoPool,
     /// Printer, paper profiles, duplex calibration, and mark settings.
     pub print_setup: PrintSetup,
+    /// Text format styles (*Body text*, *Title*, *Caption* …), see [`TextSlot::style`].
+    #[serde(default)]
+    pub text_styles: Vec<TextFormatStyle>,
 }
 
 impl ZineProject {
@@ -795,7 +887,129 @@ impl ZineProject {
             next_slot_id: 1,
             photo_pool: PhotoPool::default(),
             print_setup: PrintSetup::default(),
+            text_styles: default_text_styles(),
         })
+    }
+
+    #[must_use]
+    pub fn text_style(&self, id: TextStyleId) -> Option<&TextFormatStyle> {
+        self.text_styles.iter().find(|s| s.id == id)
+    }
+
+    /// Style for text slots without one: by role, otherwise *Body text* (or the first style).
+    fn style_for_role(&self, role: TextSlotRole) -> Option<TextStyleId> {
+        let by_role = ROLE_STYLES
+            .iter()
+            .find(|(_, _, r)| *r == role)
+            .map(|(id, _, _)| TextStyleId(*id));
+        [by_role, Some(BODY_TEXT_STYLE)]
+            .into_iter()
+            .flatten()
+            .find(|id| self.text_style(*id).is_some())
+            .or_else(|| self.text_styles.first().map(|s| s.id))
+    }
+
+    /// Gives every text slot a style. Projects from before styles get the built-in ones; their
+    /// boxes keep their look (`apply_format == false`), new boxes from templates take the
+    /// style's format.
+    pub fn link_text_styles(&mut self, apply_format: bool) {
+        if self.text_styles.is_empty() {
+            self.text_styles = default_text_styles();
+        }
+        let styles = self.text_styles.clone();
+        let roles: Vec<(TextSlotRole, Option<TextStyleId>)> = [
+            TextSlotRole::CoverTitle,
+            TextSlotRole::CoverSubtitle,
+            TextSlotRole::Caption,
+            TextSlotRole::Colophon,
+            TextSlotRole::PageNumber,
+        ]
+        .into_iter()
+        .map(|r| (r, self.style_for_role(r)))
+        .collect();
+        for slot in self
+            .spreads
+            .iter_mut()
+            .flat_map(|s| s.text_slots.iter_mut())
+        {
+            if slot
+                .style
+                .is_some_and(|id| styles.iter().any(|s| s.id == id))
+            {
+                continue;
+            }
+            slot.style = roles
+                .iter()
+                .find(|(r, _)| *r == slot.role)
+                .and_then(|(_, id)| *id);
+            if apply_format
+                && let Some(style) = slot.style.and_then(|id| styles.iter().find(|s| s.id == id))
+            {
+                slot.set_format(style.format.clone());
+            }
+        }
+    }
+
+    /// Whether `slot` differs from its style (shown as *Title +*).
+    #[must_use]
+    pub fn text_slot_deviates(&self, slot: &TextSlot) -> bool {
+        slot.style
+            .and_then(|id| self.text_style(id))
+            .is_some_and(|s| s.format != slot.format())
+    }
+
+    /// Changes the format of style `id`; the boxes of the style follow except where they
+    /// deviate.
+    pub fn update_text_style(&mut self, id: TextStyleId, format: TextSlotFormat) {
+        let mut probe = TextSlot::new(
+            SlotId(0),
+            TextSlotRole::Caption,
+            GridRect::new(0, 0, 1, 1),
+            "",
+        );
+        probe.set_format(format);
+        let new = probe.format();
+        let Some(style) = self.text_styles.iter_mut().find(|s| s.id == id) else {
+            return;
+        };
+        let old = std::mem::replace(&mut style.format, new.clone());
+        for slot in self
+            .spreads
+            .iter_mut()
+            .flat_map(|s| s.text_slots.iter_mut())
+            .filter(|t| t.style == Some(id))
+        {
+            let mut format = slot.format();
+            format.follow(&old, &new);
+            slot.set_format(format);
+        }
+    }
+
+    /// Adds a style and returns its id.
+    pub fn add_text_style(&mut self, name: String, format: TextSlotFormat) -> TextStyleId {
+        let id = TextStyleId(self.text_styles.iter().map(|s| s.id.0).max().unwrap_or(0) + 1);
+        self.text_styles.push(TextFormatStyle { id, name, format });
+        id
+    }
+
+    /// Removes style `id` (not the last one); its boxes keep their look and get *Body text* (or
+    /// the first remaining style).
+    pub fn remove_text_style(&mut self, id: TextStyleId) {
+        if self.text_styles.len() < 2 {
+            return;
+        }
+        self.text_styles.retain(|s| s.id != id);
+        let fallback = Some(BODY_TEXT_STYLE)
+            .filter(|b| self.text_style(*b).is_some())
+            .or_else(|| self.text_styles.first().map(|s| s.id));
+        for slot in self
+            .spreads
+            .iter_mut()
+            .flat_map(|s| s.text_slots.iter_mut())
+            .filter(|t| t.style == Some(id))
+        {
+            slot.style = fallback;
+        }
     }
 
     /// Allocates a new unique `SlotId`.
@@ -920,7 +1134,7 @@ impl ZineProject {
             path: p.display().to_string(),
             reason: e.to_string(),
         })?;
-        let project: Self =
+        let mut project: Self =
             serde_json::from_str(&raw).map_err(|e| DocError::Json(e.to_string()))?;
         if project.schema_version != ZINE_SCHEMA_VERSION {
             return Err(DocError::UnsupportedSchemaVersion(project.schema_version));
@@ -928,6 +1142,7 @@ impl ZineProject {
         if project.page_count < 4 || !project.page_count.is_multiple_of(4) {
             return Err(DocError::InvalidPageCount(project.page_count));
         }
+        project.link_text_styles(false);
         Ok(project)
     }
 }
@@ -1069,5 +1284,105 @@ mod tests {
         let loaded = ZineProject::load_from_file(&path).expect("load");
         assert_eq!(proj, loaded);
         assert_eq!(loaded.photo_usage_counts().get(&asset_id), Some(&1));
+    }
+
+    fn project_with_two_captions() -> (ZineProject, SlotId, SlotId) {
+        let mut p = ZineProject::new("Styles", ZineGeometry::default(), 8).expect("project");
+        let a = TextSlot::new(
+            SlotId(901),
+            TextSlotRole::Caption,
+            GridRect::new(0, 0, 2, 1),
+            "a",
+        );
+        let b = TextSlot::new(
+            SlotId(902),
+            TextSlotRole::Caption,
+            GridRect::new(2, 0, 2, 1),
+            "b",
+        );
+        p.spreads[1].text_slots.extend([a, b]);
+        p.link_text_styles(true);
+        (p, SlotId(901), SlotId(902))
+    }
+
+    #[test]
+    fn style_changes_reach_boxes_except_their_deviations() {
+        let (mut p, a, b) = project_with_two_captions();
+        let caption = p.spreads[1]
+            .find_text_slot(a)
+            .and_then(|t| t.style)
+            .expect("style");
+        assert_eq!(
+            p.text_style(caption).map(|s| s.name.as_str()),
+            Some("Caption")
+        );
+
+        // Box b deviates in color.
+        if let Some(t) = p.spreads[1].find_text_slot_mut(b) {
+            t.color = Rgb8::new(200, 0, 0);
+        }
+        let b_slot = p.spreads[1].find_text_slot(b).cloned().expect("b");
+        assert!(p.text_slot_deviates(&b_slot));
+
+        let mut format = p
+            .text_style(caption)
+            .map(|s| s.format.clone())
+            .expect("format");
+        format.font_size_pt = 11.0;
+        format.color = Rgb8::new(0, 0, 90);
+        p.update_text_style(caption, format);
+
+        let a_slot = p.spreads[1].find_text_slot(a).cloned().expect("a");
+        let b_slot = p.spreads[1].find_text_slot(b).cloned().expect("b");
+        assert_eq!(
+            (a_slot.font_size_pt, a_slot.color),
+            (11.0, Rgb8::new(0, 0, 90))
+        );
+        assert_eq!(
+            (b_slot.font_size_pt, b_slot.color),
+            (11.0, Rgb8::new(200, 0, 0))
+        );
+        assert!(!p.text_slot_deviates(&a_slot));
+        assert!(p.text_slot_deviates(&b_slot));
+    }
+
+    #[test]
+    fn projects_without_styles_keep_their_look() {
+        let (mut p, a, _) = project_with_two_captions();
+        if let Some(t) = p.spreads[1].find_text_slot_mut(a) {
+            t.font_size_pt = 14.0;
+        }
+        p.text_styles.clear();
+        for t in p.spreads.iter_mut().flat_map(|s| s.text_slots.iter_mut()) {
+            t.style = None;
+        }
+        p.link_text_styles(false);
+        assert_eq!(p.text_styles.len(), default_text_styles().len());
+        let slot = p.spreads[1].find_text_slot(a).cloned().expect("a");
+        assert_eq!(slot.font_size_pt, 14.0);
+        assert!(slot.style.is_some());
+        assert!(p.text_slot_deviates(&slot));
+    }
+
+    #[test]
+    fn removing_a_style_keeps_the_boxes() {
+        let (mut p, a, _) = project_with_two_captions();
+        let caption = p.spreads[1]
+            .find_text_slot(a)
+            .and_then(|t| t.style)
+            .expect("style");
+        let before = p.spreads[1].find_text_slot(a).map(TextSlot::format);
+        p.remove_text_style(caption);
+        let slot = p.spreads[1].find_text_slot(a).cloned().expect("a");
+        assert_eq!(slot.style, Some(BODY_TEXT_STYLE));
+        assert_eq!(Some(slot.format()), before);
+        // The last style stays.
+        while p.text_styles.len() > 1 {
+            let id = p.text_styles[0].id;
+            p.remove_text_style(id);
+        }
+        let last = p.text_styles[0].id;
+        p.remove_text_style(last);
+        assert_eq!(p.text_styles.len(), 1);
     }
 }

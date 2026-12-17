@@ -23,8 +23,9 @@ use lumaprint_cups::{
 };
 use lumaprint_geom::FrameAlign;
 use lumazine_doc::{
-    AssetId, DocError, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode, PageMarginsMm,
-    PaperProfile, SlotId, TextSlot, TextSlotFormat, TextSlotRole, ZineGeometry, ZineProject,
+    AssetId, BODY_TEXT_STYLE, DocError, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode,
+    PageMarginsMm, PaperProfile, SlotId, TextSlot, TextSlotFormat, TextSlotRole, TextStyleId,
+    ZineGeometry, ZineProject,
 };
 use lumazine_grid::{
     BuiltinTemplate, GridError, PageSide, apply_page_template, apply_spread_template,
@@ -67,6 +68,8 @@ pub enum EngineError {
         spread_index: usize,
         slot_id: SlotId,
     },
+    #[error("text style {0:?} not found")]
+    TextStyleNotFound(TextStyleId),
     #[error("print pass {0:?} is not present in this zine")]
     PrintPassNotAvailable(PrintPassKind),
     #[error("no CUPS printer queue configured for this paper profile")]
@@ -144,6 +147,29 @@ pub enum ZineCommand {
         slot_id: SlotId,
         format: TextSlotFormat,
     },
+    /// Gives a text box the format style `style` and its format (also: back to the style).
+    SetTextSlotStyle {
+        spread_index: usize,
+        slot_id: SlotId,
+        style: TextStyleId,
+    },
+    /// Changes a format style; its text boxes follow except where they deviate.
+    UpdateTextStyle {
+        style: TextStyleId,
+        format: TextSlotFormat,
+    },
+    /// Adds a format style, optionally assigned to a text box (`(spread_index, slot_id)`).
+    AddTextStyle {
+        name: String,
+        format: TextSlotFormat,
+        assign_to: Option<(usize, SlotId)>,
+    },
+    RenameTextStyle {
+        style: TextStyleId,
+        name: String,
+    },
+    /// Removes a format style (not the last); its boxes keep their look.
+    RemoveTextStyle(TextStyleId),
     SetCoverPaper(Option<PaperProfile>),
     SetInnerPaper(PaperProfile),
     SetDuplexOffset {
@@ -209,7 +235,8 @@ pub struct ZineSession {
 
 impl ZineSession {
     /// Creates a new session around `project`.
-    pub fn new(project: ZineProject) -> Self {
+    pub fn new(mut project: ZineProject) -> Self {
+        project.link_text_styles(true);
         Self {
             project,
             loaded_images: LoadedImageMap::new(),
@@ -328,6 +355,8 @@ impl ZineSession {
     pub fn execute(&mut self, cmd: ZineCommand) -> Result<(), EngineError> {
         let mut next = self.project.clone();
         apply_command(&mut next, cmd)?;
+        // Text boxes new from templates get their style.
+        next.link_text_styles(true);
         self.push_undo_snapshot();
         self.project = next;
         Ok(())
@@ -753,6 +782,52 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
                 })?;
             slot.align = align;
         }
+        ZineCommand::SetTextSlotStyle {
+            spread_index,
+            slot_id,
+            style,
+        } => {
+            let format = project
+                .text_style(style)
+                .map(|s| s.format.clone())
+                .ok_or(EngineError::TextStyleNotFound(style))?;
+            let slot = project
+                .spreads
+                .get_mut(spread_index)
+                .and_then(|s| s.find_text_slot_mut(slot_id))
+                .ok_or(EngineError::SlotNotFound {
+                    spread_index,
+                    slot_id,
+                })?;
+            slot.style = Some(style);
+            slot.set_format(format);
+        }
+        ZineCommand::UpdateTextStyle { style, format } => {
+            project.update_text_style(style, format);
+        }
+        ZineCommand::AddTextStyle {
+            name,
+            format,
+            assign_to,
+        } => {
+            let id = project.add_text_style(name, format);
+            if let Some((spread_index, slot_id)) = assign_to
+                && let Some(slot) = project
+                    .spreads
+                    .get_mut(spread_index)
+                    .and_then(|s| s.find_text_slot_mut(slot_id))
+            {
+                slot.style = Some(id);
+            }
+        }
+        ZineCommand::RenameTextStyle { style, name } => {
+            if let Some(s) = project.text_styles.iter_mut().find(|s| s.id == style) {
+                s.name = name;
+            }
+        }
+        ZineCommand::RemoveTextStyle(style) => {
+            project.remove_text_style(style);
+        }
         ZineCommand::SetTextSlotFormat {
             spread_index,
             slot_id,
@@ -892,6 +967,8 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
             slot_id,
             text,
         } => {
+            // A free text frame starts as body text.
+            let body = project.text_style(BODY_TEXT_STYLE).cloned();
             if let Some(spread) = project.spreads.get_mut(spread_index)
                 && let Some(i) = spread
                     .image_slots
@@ -899,9 +976,12 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
                     .position(|s| s.id == slot_id && s.asset_id.is_none())
             {
                 let grid = spread.image_slots.remove(i).grid;
-                spread
-                    .text_slots
-                    .push(TextSlot::new(slot_id, TextSlotRole::Caption, grid, text));
+                let mut slot = TextSlot::new(slot_id, TextSlotRole::Caption, grid, text);
+                if let Some(style) = &body {
+                    slot.style = Some(style.id);
+                    slot.set_format(style.format.clone());
+                }
+                spread.text_slots.push(slot);
             }
         }
         ZineCommand::ConvertTextSlotToImage {
@@ -996,6 +1076,79 @@ mod tests {
         let spread = &session.project.spreads[1];
         assert!(spread.find_text_slot(id).is_none());
         assert_eq!(spread.find_image_slot(id).expect("image slot").grid, grid);
+    }
+
+    #[test]
+    fn text_style_commands() {
+        let proj = ZineProject::new("Styles", ZineGeometry::default(), 8).expect("valid");
+        let mut session = ZineSession::new(proj);
+        for col in [0, 3] {
+            session
+                .execute(ZineCommand::AddTextSlot {
+                    spread_index: 1,
+                    role: TextSlotRole::Caption,
+                    grid: GridRect::new(col, 0, 2, 1),
+                    text: "x".into(),
+                })
+                .expect("add");
+        }
+        let ids: Vec<SlotId> = session.project.spreads[1]
+            .text_slots
+            .iter()
+            .map(|t| t.id)
+            .collect();
+        let slot = |s: &ZineSession, i: usize| {
+            s.project.spreads[1]
+                .find_text_slot(ids[i])
+                .cloned()
+                .expect("slot")
+        };
+        let caption = slot(&session, 0).style.expect("new boxes get a style");
+
+        // Box 0 gets bigger: it deviates; *update style* takes box 1 along.
+        let mut format = slot(&session, 0).format();
+        format.font_size_pt = 13.0;
+        session
+            .execute(ZineCommand::SetTextSlotFormat {
+                spread_index: 1,
+                slot_id: ids[0],
+                format: format.clone(),
+            })
+            .expect("format");
+        assert!(session.project.text_slot_deviates(&slot(&session, 0)));
+        session
+            .execute(ZineCommand::UpdateTextStyle {
+                style: caption,
+                format,
+            })
+            .expect("update");
+        assert_eq!(slot(&session, 1).font_size_pt, 13.0);
+        assert!(!session.project.text_slot_deviates(&slot(&session, 0)));
+        assert!(session.undo());
+        assert_eq!(slot(&session, 1).font_size_pt, 8.5);
+
+        // A new style from box 1, then back to the caption style.
+        session
+            .execute(ZineCommand::AddTextStyle {
+                name: "Mine".into(),
+                format: slot(&session, 1).format(),
+                assign_to: Some((1, ids[1])),
+            })
+            .expect("add style");
+        let mine = slot(&session, 1).style.expect("style");
+        assert_ne!(mine, caption);
+        assert_eq!(
+            session.project.text_style(mine).map(|s| s.name.as_str()),
+            Some("Mine")
+        );
+        session
+            .execute(ZineCommand::SetTextSlotStyle {
+                spread_index: 1,
+                slot_id: ids[1],
+                style: caption,
+            })
+            .expect("set style");
+        assert_eq!(slot(&session, 1).style, Some(caption));
     }
 
     #[test]
