@@ -57,7 +57,9 @@ Formatierungsmöglichkeiten sollten direkt über der Textbox eingeblendet werden
 
 - Formatvorlagen (umgesetzt): Vorlagen im Projekt (Name + Format; Start: Fließtext, Titel, Untertitel, Bildunterschrift, Kolophon – ersetzen die heutigen Rollen). Jeder Textrahmen hat eine Vorlage (Auswahl links in der Formatleiste); lokale Änderungen sind Abweichungen pro Eigenschaft („Titel +“), mit „Vorlage aktualisieren“ und „Zurücksetzen“. Pflege im Dock unter Layout → Formatvorlagen (wählen, umbenennen, Format bearbeiten, neu, löschen; Anzahl der Textboxen je Vorlage). Abweichungen werden nicht gespeichert, sondern ergeben sich aus dem Vergleich mit der Vorlage; ändert sich die Vorlage, übernehmen die Boxen den neuen Wert dort, wo sie noch den alten hatten. Alte Projekte bekommen die Standardvorlagen nach Rolle und behalten ihr Aussehen. Neue freie Textrahmen starten als Fließtext.
 
-**Offen (Stufe 3):** Schriftnamen in ihrer eigenen Schrift anzeigen; zuletzt/im Projekt verwendete Schriften oben; LumaPrint-Bildunterschriften auf `lumaprint-text` umstellen.
+- Schriftliste: Namen in ihrer eigenen Schrift, zuletzt verwendete Schriften oben (in den Benutzereinstellungen gespeichert). „Serif/Sans/Mono (System)“ folgen der Systemvorgabe (`fc-match`).
+
+**Offen:** LumaPrint-Bildunterschriften auf `lumaprint-text` umstellen.
 
 
 ## Diverses

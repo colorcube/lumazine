@@ -161,6 +161,9 @@ struct UserSettings {
     /// Screen calibration for the real-size zoom: physical screen pixels per millimeter.
     #[serde(default)]
     screen_pixels_per_mm: Option<f32>,
+    /// Recently chosen fonts, shown first in the font list.
+    #[serde(default)]
+    recent_fonts: Vec<String>,
 }
 
 fn default_ui_scale() -> f32 {
@@ -181,6 +184,7 @@ impl Default for UserSettings {
             bottom_dock_collapsed: false,
             right_dock_collapsed: false,
             screen_pixels_per_mm: None,
+            recent_fonts: Vec::new(),
         }
     }
 }
@@ -314,6 +318,9 @@ pub struct LumaZineApp {
     context_slot: Option<(SlotId, bool)>,
     /// Format style chosen in the layout dock, and its name being edited.
     selected_text_style: Option<TextStyleId>,
+    /// Recently chosen fonts (saved in the user settings).
+    recent_fonts: Vec<String>,
+    recent_fonts_saved: Vec<String>,
     text_style_name: String,
     last_applied_theme: Option<(ThemeKind, u32)>,
 }
@@ -421,6 +428,8 @@ impl LumaZineApp {
             text_cursor_slot: None,
             context_slot: None,
             selected_text_style: None,
+            recent_fonts: saved.recent_fonts.clone(),
+            recent_fonts_saved: saved.recent_fonts.clone(),
             text_style_name: String::new(),
             last_applied_theme: None,
         }
@@ -439,6 +448,7 @@ impl LumaZineApp {
             bottom_dock_collapsed: self.dock.bottom_collapsed,
             right_dock_collapsed: self.dock.right_collapsed,
             screen_pixels_per_mm: self.screen.calibration,
+            recent_fonts: self.recent_fonts.clone(),
         };
         settings.save();
     }
@@ -3287,10 +3297,11 @@ impl LumaZineApp {
             .horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
                 self.text_style_controls(ui, slot);
-                text_format_bar(ui, &t, &mut format, fitted)
+                text_format_bar(ui, &t, &mut format, fitted, &mut self.recent_fonts)
             })
             .inner;
         if changed {
+            self.save_recent_fonts();
             self.run_cmd(ZineCommand::SetTextSlotFormat {
                 spread_index: self.active_spread,
                 slot_id: slot.id,
@@ -3377,6 +3388,14 @@ impl LumaZineApp {
         }
     }
 
+    /// Saves the settings when the list of recent fonts changed.
+    fn save_recent_fonts(&mut self) {
+        if self.recent_fonts != self.recent_fonts_saved {
+            self.recent_fonts_saved = self.recent_fonts.clone();
+            self.save_user_settings();
+        }
+    }
+
     /// Chooses the style shown in the layout dock.
     fn select_text_style(&mut self, id: Option<TextStyleId>) {
         self.selected_text_style = id;
@@ -3458,11 +3477,14 @@ impl LumaZineApp {
         let mut format = kit_format(&style.format);
         let changed = ui
             .push_id(("text_style_format", style.id), |ui| {
-                ui.horizontal_wrapped(|ui| text_format_bar(ui, &t, &mut format, None))
-                    .inner
+                ui.horizontal_wrapped(|ui| {
+                    text_format_bar(ui, &t, &mut format, None, &mut self.recent_fonts)
+                })
+                .inner
             })
             .inner;
         if changed {
+            self.save_recent_fonts();
             self.run_cmd(ZineCommand::UpdateTextStyle {
                 style: style.id,
                 format: doc_format(&format),
@@ -4987,6 +5009,7 @@ mod tests {
             bottom_dock_collapsed: false,
             right_dock_collapsed: false,
             screen_pixels_per_mm: Some(5.45),
+            recent_fonts: vec!["Noto Serif".to_string()],
         };
         let json = serde_json::to_string(&s).expect("serialize settings");
         let back: UserSettings = serde_json::from_str(&json).expect("deserialize settings");
