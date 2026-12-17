@@ -64,31 +64,19 @@ Formatierungsmöglichkeiten sollten direkt über der Textbox eingeblendet werden
 
 ## Diverses
 
-Selectboxen in Formatleiste sind nicht gleich hoch.
-
-Docks sollten besser formatiert werden. LumaPrint verwendet dafür eine tabellarische Anordnung.
-
-Laypout>Formatvorlagen  funktioniert, sieht aber etwa unordentlich aus.
-
-Markenund Bund-Regel Selecboxen zeigen den Wert, nicht die Übersetzung des ausgewählten Eintrags.
-
-Sollte Außenrand als minimalen Wert denDrucker-Rand haben?
-
-Anwenden von Seitenlayouts (Rahmen-Vorhgaben) ist unabhängig vom Raster und soll eineigener Abschnitt im Dock sein. Außerdem ist die Nutzung etwas unklar und sollte überdacht werden.
-
-Die grüne Box um das Mittelblatt Thumbnail ist zuviel. Es gibt dort schonb einen Stern.
-
-Wenn das Raster an ist (Blöcke oder Linien), dann sind die Rahmen Linien kaum zu sehen.
-
-Icon für Übernehmen der Einstellungen in Formatvorlage ist unklar. Besseres finden.
+- [x] Selectboxen in Formatleiste sind nicht gleich hoch. → alle Bedienelemente 22 pt hoch (`bar_spacing` im Kit).
+- [ ] Docks sollten besser formatiert werden. LumaPrint verwendet dafür eine tabellarische Anordnung.
+- [ ] Layout > Formatvorlagen funktioniert, sieht aber etwas unordentlich aus.
+- [x] Marken- und Bund-Regel-Selectboxen zeigen den Wert, nicht die Übersetzung des ausgewählten Eintrags.
+- [ ] Sollte Außenrand als minimalen Wert den Drucker-Rand haben? Vorschlag: keine harte Grenze, sondern ein Hinweis, wenn Inhalt in den nicht bedruckbaren Bereich ragt.
+- [ ] Anwenden von Seitenlayouts (Rahmen-Vorgaben) ist unabhängig vom Raster und soll ein eigener Abschnitt im Dock sein. Außerdem ist die Nutzung etwas unklar und sollte überdacht werden. Vorschlag: Layouts als kleine Vorschaubilder, Klick wendet auf die aktive Seite an, aktive Seite per Klick auf die Bogenhälfte (Umschalter Links/Rechts entfällt), Doppelseiten-Layouts als eigene Gruppe.
+- [x] Die grüne Box um das Mittelblatt-Thumbnail ist zuviel. Es gibt dort schon einen Stern.
+- [x] Wenn das Raster an ist (Blöcke oder Linien), dann sind die Rahmenlinien kaum zu sehen. → feste Farben auf dem Bogen: Raster hellgrau, Rahmen kräftiges Schiefergrau (1,4 pt).
+- [x] Icon für Übernehmen der Einstellungen in Formatvorlage ist unklar. → „Vorlage aus diesem Text aktualisieren“ / „Text auf Vorlage zurücksetzen“ als Einträge in der Vorlagen-Auswahl.
 
 ## Theme, Farben und aktiv Status
 
-Darstellung der aktiven Optionen wie "Rahmen anzeigen", oder "Raster anzeigen" sollten besser so aussehen wie die anderen aktiven Optionen wie "Doppelseite". Die ausgegrauten Icons sind verwirrend und wirken wie Optionen die nicht verfügbar sind.
-
-"Anpassen" Button in Formatierungsleiste ist schwarz mit KDE Theme. Bildd Aktionsicons sind schwarz mit KDE Theme.
-
-Die ausgegraute Darstellung im Bildaktionsleiste kann entfallen. Der aktuelle aktive Modus wird unterstrichen. Das reicht.
-
-Die Nutzung von Theme Farben schein ziemlich durcheinander. 
-
+- [x] Darstellung der aktiven Optionen wie „Rahmen anzeigen“ oder „Raster anzeigen“ sollte so aussehen wie die anderen aktiven Optionen wie „Doppelseite“. Die ausgegrauten Icons sind verwirrend und wirken wie Optionen, die nicht verfügbar sind. → ein Stil für alle Ein/Aus-Zustände (`Tokens::toggle_colors`): an = Akzentfarbe gefüllt, aus = normale Textfarbe, nur Nicht-Verfügbares blass.
+- [x] „Anpassen“-Button in der Formatierungsleiste ist schwarz mit KDE-Theme. Bildaktionsicons sind schwarz mit KDE-Theme. → Ursache: fester dunkler Hintergrund (Bogenumgebung `#27292D` in LumaZine, schwarz-transparente Aktionsleiste) mit Theme-Textfarbe; jetzt Theme-Farben (`canvas`, `chrome`).
+- [x] Die ausgegraute Darstellung in der Bildaktionsleiste kann entfallen. Der aktuell aktive Modus wird unterstrichen. Das reicht. → ohne Bild bleibt die Leiste leer (beide Apps).
+- [x] Die Nutzung von Theme-Farben scheint ziemlich durcheinander. → feste Farben in den Bedienelementen durch Theme-Farben ersetzt, Akzentfarbe einheitlich verwendet (Pro Mittelgrau behält den grauen Akzent); Symbole der Bildaktionsleiste immer in Textfarbe, aktiv = Unterstreichung in Akzentfarbe, Hover = Hintergrund. Aktionsleiste etwas höher (46 pt) mit Trennlinie, gleich hoch bei Bild, Text und leerem Rahmen; alle Elemente gleich hoch (aus der Oberflächenschrift abgeleitet) und vertikal zentriert; „Anpassen“ als ⤢-Knopf, vertikale Ausrichtung als ein Knopf mit Auswahl, damit die Formatleiste über den Bogen passt. Fest bleiben nur Markierungen auf dem Bogen (Auswahl, Anfasser, Raster, Rahmen), damit sie über Papier und Fotos sichtbar sind.

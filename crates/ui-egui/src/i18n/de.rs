@@ -99,11 +99,6 @@ pub(crate) static DE: &[(&str, &str)] = &[
         "➕ New style from this text",
         "➕ Neue Vorlage aus diesem Text",
     ),
-    (
-        "Update the style from this text (all text boxes with this style follow)",
-        "Vorlage aus diesem Text aktualisieren (alle Textboxen mit dieser Vorlage folgen)",
-    ),
-    ("Reset to the style", "Auf die Vorlage zurücksetzen"),
     ("➕ New style", "➕ Neue Vorlage"),
     (
         "Choose a style to edit it. Text boxes with the style follow, except where they deviate (+).",
@@ -121,6 +116,19 @@ pub(crate) static DE: &[(&str, &str)] = &[
     ("Caption", "Bildunterschrift"),
     ("Colophon", "Kolophon"),
     ("Style {n}", "Vorlage {n}"),
+    (
+        "Update style from this text",
+        "Vorlage aus diesem Text aktualisieren",
+    ),
+    (
+        "All text boxes with this style follow, except where they deviate themselves.",
+        "Alle Textboxen mit dieser Vorlage folgen, außer wo sie selbst abweichen.",
+    ),
+    ("Reset text to style", "Text auf Vorlage zurücksetzen"),
+    (
+        "Format style – the text deviates from it (+)",
+        "Formatvorlage – der Text weicht davon ab (+)",
+    ),
     ("Click to edit text…", "Text hier eingeben…"),
     ("📐 Fit image", "📐 Bild einpassen"),
     ("⬛ Fill area (default)", "⬛ Fläche ausfüllen (Standard)"),

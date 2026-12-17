@@ -18,11 +18,23 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
-    let initial_project = args
-        .iter()
-        .skip(1)
-        .find(|a| !a.starts_with('-'))
-        .map(PathBuf::from);
+    // Development aid: `--screenshot text|image <file.ppm> [photo]` shows the scene, saves it,
+    // quits.
+    let dev_shot = args.iter().position(|a| a == "--screenshot").and_then(|i| {
+        Some((
+            args.get(i + 1)?.clone(),
+            args.get(i + 2)?.clone(),
+            args.get(i + 3).map(PathBuf::from),
+        ))
+    });
+    let initial_project = if dev_shot.is_some() {
+        None
+    } else {
+        args.iter()
+            .skip(1)
+            .find(|a| !a.starts_with('-'))
+            .map(PathBuf::from)
+    };
 
     // Initialize language before the first frame (matching LumaPrint)
     LumaZineApp::init_language();
@@ -46,6 +58,14 @@ fn main() -> ExitCode {
             app.kde_typography = kde_typo;
             if let Some(path) = initial_project {
                 app.open_project_file(path);
+            }
+            if let Some((scene, path, photo)) = dev_shot {
+                let scene = if scene == "image" {
+                    lumazine_ui_egui::DevShotScene::Image
+                } else {
+                    lumazine_ui_egui::DevShotScene::Text
+                };
+                app.screenshot_and_quit(scene, PathBuf::from(path), photo);
             }
             Ok(Box::new(app))
         }),

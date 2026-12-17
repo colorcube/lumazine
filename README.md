@@ -19,3 +19,5 @@ cargo run --release -p lumazine
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+Bildschirmfoto zur Kontrolle der Oberfläche (Entwicklung): `lumazine --screenshot text|image datei.ppm [foto]` zeigt den Umschlag mit bearbeiteter Textbox bzw. gewähltem Bildrahmen (mit `foto` darin), speichert das Fenster als PPM und beendet sich.

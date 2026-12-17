@@ -36,11 +36,11 @@ use lumaprint_ui_kit::{
     FilmstripPosition, IMAGE_ACTION_STRIP_HEIGHT, ImageAction, ImageActionState, ImageSection,
     PAGE_CARD_SPACING, PageCard, PageListPosition, PoolAction, PoolConfig, PoolEntry, ResizeHandle,
     SELECTION_COLOR, SELECTION_HANDLE_FILL, ScreenScale, TextBoxOnScreen, TextFormat,
-    add_length_drag, add_length_slider, bottom_dock, build_thumbnail_color_image, card_frame,
-    dock_section, draw_dashed_line, draw_dashed_rect, draw_frame_guide, draw_resize_handles,
-    draw_selection_frame, draw_sheet_rulers, fmt_mm, frame_align_controls, frame_align_menu,
-    hit_test_resize_handles, image_action_strip, image_action_strip_frame, image_pool,
-    image_section_controls, left_dock, page_card_size, paint_add_card, paint_page_card,
+    add_length_drag, add_length_slider, bar_group, bottom_dock, build_thumbnail_color_image,
+    card_frame, dock_section, draw_dashed_line, draw_dashed_rect, draw_frame_guide,
+    draw_resize_handles, draw_selection_frame, draw_sheet_rulers, fmt_mm, frame_align_controls,
+    frame_align_menu, hit_test_resize_handles, image_action_strip, image_action_strip_frame,
+    image_pool, image_section_controls, left_dock, page_card_size, paint_add_card, paint_page_card,
     paint_text_cursor, right_dock_header, rulers_toggle, screen_calibration_window,
     slot_guides_toggle, softproof_menu_entries, softproof_toolbar, sync_wayland_display_space,
     text_box_keyboard, text_box_pointer, text_format_bar, undo_redo_button, zoom_combo,
@@ -118,6 +118,11 @@ enum GridDragOp {
         preview: GridRect,
     },
 }
+
+/// Guides drawn on the page (paper and photos), independent of the UI theme: the layout grid
+/// stays a faint light grey, frame guides stay clearly visible above it.
+const GRID_GUIDE_COLOR: Color32 = Color32::from_rgba_premultiplied(94, 94, 94, 150);
+const FRAME_GUIDE_COLOR: Color32 = Color32::from_rgb(78, 88, 104);
 
 /// Distinct visual color for text slot frames (clearly separated from blue image slot frames).
 const TEXT_FRAME_COLOR: Color32 = Color32::from_rgb(195, 130, 255);
@@ -321,6 +326,8 @@ pub struct LumaZineApp {
     /// Recently chosen fonts (saved in the user settings).
     recent_fonts: Vec<String>,
     recent_fonts_saved: Vec<String>,
+    /// Development aid `--screenshot`: scene, target file, start time, shot requested.
+    dev_shot: Option<DevShot>,
     text_style_name: String,
     last_applied_theme: Option<(ThemeKind, u32)>,
 }
@@ -430,6 +437,7 @@ impl LumaZineApp {
             selected_text_style: None,
             recent_fonts: saved.recent_fonts.clone(),
             recent_fonts_saved: saved.recent_fonts.clone(),
+            dev_shot: None,
             text_style_name: String::new(),
             last_applied_theme: None,
         }
@@ -2118,7 +2126,8 @@ impl LumaZineApp {
                             caption: &caption,
                             active: is_active,
                             hovered: card_resp.hovered(),
-                            marked: (idx == center_idx).then_some(t.success),
+                            // The ★ in the caption marks the center spread.
+                            marked: None,
                             fold_line: true,
                         },
                     );
@@ -2177,8 +2186,8 @@ impl LumaZineApp {
 
     fn draw_central_canvas(&mut self, ctx: &Context) {
         let t = self.tokens;
-        // Neutral calibrated canvas surround matching LumaPrint (#27292D)
-        let canvas_backdrop = Color32::from_rgb(0x27, 0x29, 0x2D);
+        // Canvas surround of the theme (like LumaPrint).
+        let canvas_backdrop = t.canvas;
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(canvas_backdrop))
             .show(ctx, |ui| {
@@ -2190,9 +2199,18 @@ impl LumaZineApp {
                     egui::TopBottomPanel::top("canvas_top_icon_action_strip")
                         .resizable(false)
                         .exact_height(IMAGE_ACTION_STRIP_HEIGHT)
-                        .show_separator_line(false)
-                        .frame(image_action_strip_frame())
-                        .show_inside(ui, |ui| self.draw_canvas_top_action_strip(ui));
+                        .show_separator_line(true)
+                        .frame(image_action_strip_frame(&t))
+                        .show_inside(ui, |ui| {
+                            // Everything in the strip sits vertically centered.
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.set_min_height(ui.available_height());
+                                    self.draw_canvas_top_action_strip(ui);
+                                },
+                            );
+                        });
                 }
                 egui::Frame::NONE.inner_margin(8.0).show(ui, |ui| {
                 match self.canvas_mode {
@@ -2260,7 +2278,7 @@ impl LumaZineApp {
                                                         egui::Button::new(
                                                             RichText::new(lbl)
                                                                 .strong()
-                                                                .color(Color32::WHITE),
+                                                                .color(t.accent_text),
                                                         )
                                                         .fill(t.accent)
                                                     } else {
@@ -2357,7 +2375,6 @@ impl LumaZineApp {
                             &self.session.project,
                             self.active_spread,
                             self.grid_view_style,
-                            &t,
                         );
                     }
 
@@ -2560,7 +2577,11 @@ impl LumaZineApp {
                                 draw_resize_handles(&painter, r, hover_pos);
                                 draw_move_handle(&painter, move_handle_rect(r, canvas_rect), hover_pos);
                             } else if self.show_slot_guides || is_empty || is_hovered {
-                                let col = if is_hovered { t.accent } else { t.text_dim };
+                                let col = if is_hovered {
+                                    SELECTION_COLOR
+                                } else {
+                                    FRAME_GUIDE_COLOR
+                                };
                                 // The guide lies under the photo (covered edges are left out);
                                 // on hover the whole frame is shown to identify it.
                                 let image_r = slot_opt
@@ -2571,7 +2592,7 @@ impl LumaZineApp {
                                     &painter,
                                     r,
                                     image_r,
-                                    Stroke::new(1.1_f32, col),
+                                    Stroke::new(1.4_f32, col),
                                     6.0,
                                     4.0,
                                 );
@@ -3295,7 +3316,7 @@ impl LumaZineApp {
         let mut format = kit_format(&slot.format());
         let changed = ui
             .horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = 14.0;
+                ui.spacing_mut().item_spacing.x = 10.0;
                 self.text_style_controls(ui, slot);
                 text_format_bar(ui, &t, &mut format, fitted, &mut self.recent_fonts)
             })
@@ -3324,11 +3345,11 @@ impl LumaZineApp {
             label.push_str(" +");
         }
         let mut cmd = None;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
+        bar_group(ui, |ui| {
             egui::ComboBox::from_id_salt("text_slot_style")
                 .selected_text(label)
-                .width(140.0)
+                .width(120.0)
+                .height(400.0)
                 .show_ui(ui, |ui| {
                     for style in &styles {
                         if ui
@@ -3343,6 +3364,28 @@ impl LumaZineApp {
                         }
                     }
                     ui.separator();
+                    // The text deviates from its style (+): take it into the style, or back.
+                    if let Some(style) = current.as_ref().filter(|_| deviates) {
+                        if ui
+                            .button(tr!("Update style from this text"))
+                            .on_hover_text(tr!(
+                                "All text boxes with this style follow, except where they deviate themselves."
+                            ))
+                            .clicked()
+                        {
+                            cmd = Some(ZineCommand::UpdateTextStyle {
+                                style: style.id,
+                                format: slot.format(),
+                            });
+                        }
+                        if ui.button(tr!("Reset text to style")).clicked() {
+                            cmd = Some(ZineCommand::SetTextSlotStyle {
+                                spread_index: self.active_spread,
+                                slot_id: slot.id,
+                                style: style.id,
+                            });
+                        }
+                    }
                     if ui.button(tr!("➕ New style from this text")).clicked() {
                         cmd = Some(ZineCommand::AddTextStyle {
                             name: new_style_name(&styles),
@@ -3352,32 +3395,11 @@ impl LumaZineApp {
                     }
                 })
                 .response
-                .on_hover_text(tr!("Format style"));
-            if let Some(style) = current.as_ref().filter(|_| deviates) {
-                if ui
-                    .button("↻")
-                    .on_hover_text(tr!(
-                        "Update the style from this text (all text boxes with this style follow)"
-                    ))
-                    .clicked()
-                {
-                    cmd = Some(ZineCommand::UpdateTextStyle {
-                        style: style.id,
-                        format: slot.format(),
-                    });
-                }
-                if ui
-                    .button("↺")
-                    .on_hover_text(tr!("Reset to the style"))
-                    .clicked()
-                {
-                    cmd = Some(ZineCommand::SetTextSlotStyle {
-                        spread_index: self.active_spread,
-                        slot_id: slot.id,
-                        style: style.id,
-                    });
-                }
-            }
+                .on_hover_text(if deviates {
+                    tr!("Format style – the text deviates from it (+)")
+                } else {
+                    tr!("Format style")
+                });
         });
         if let Some(cmd) = cmd {
             let new_style = matches!(cmd, ZineCommand::AddTextStyle { .. });
@@ -3539,7 +3561,9 @@ impl LumaZineApp {
         });
         let enabled = active_slot.as_ref().is_some_and(|s| s.asset_id.is_some());
 
-        ui.horizontal(|ui| {
+        // `scope`, not `horizontal`: the strip panel is already a centered row, and a nested
+        // horizontal layout would make the strip a little taller than with text or empty frames.
+        ui.scope(|ui| {
             let state = ImageActionState {
                 enabled,
                 fit: active_slot.as_ref().is_some_and(|s| {
@@ -3906,13 +3930,8 @@ impl LumaZineApp {
                     matched_any = true;
                 }
                 let btn = if is_active {
-                    egui::Button::new(
-                        RichText::new(p.label)
-                            .small()
-                            .strong()
-                            .color(Color32::WHITE),
-                    )
-                    .fill(t.accent)
+                    egui::Button::new(RichText::new(p.label).small().strong().color(t.accent_text))
+                        .fill(t.accent)
                 } else {
                     egui::Button::new(RichText::new(p.label).small().color(t.text)).fill(t.field)
                 };
@@ -3940,7 +3959,7 @@ impl LumaZineApp {
                         RichText::new(tr!("Custom"))
                             .small()
                             .strong()
-                            .color(Color32::WHITE),
+                            .color(t.accent_text),
                     )
                     .fill(t.accent),
                 );
@@ -4038,7 +4057,11 @@ impl LumaZineApp {
         ui.horizontal(|ui| {
             ui.label(tr!("Marks:"));
             egui::ComboBox::from_id_salt("mark_mode_cb")
-                .selected_text(format!("{mark_mode:?}"))
+                .selected_text(match mark_mode {
+                    MarkMode::CropAndFoldMarks => tr!("Crop & Fold"),
+                    MarkMode::FoldMarksOnly => tr!("Fold Only"),
+                    MarkMode::Off => tr!("Off"),
+                })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
                         &mut mark_mode,
@@ -4057,7 +4080,11 @@ impl LumaZineApp {
         ui.horizontal(|ui| {
             ui.label(tr!("Gutter rule:"));
             egui::ComboBox::from_id_salt("gutter_rule_cb")
-                .selected_text(format!("{rule:?}"))
+                .selected_text(match rule {
+                    GutterRule::OnlyCenterSpread => tr!("Only Center"),
+                    GutterRule::AllSpreads => tr!("All Spreads"),
+                    GutterRule::Never => tr!("Never"),
+                })
                 .show_ui(ui, |ui| {
                     ui.selectable_value(
                         &mut rule,
@@ -4363,8 +4390,109 @@ impl LumaZineApp {
     }
 }
 
+/// Scene of a development screenshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevShotScene {
+    /// The first text box of the cover is edited (format bar in the action strip).
+    Text,
+    /// The first image frame of the cover is selected (image actions).
+    Image,
+}
+
+struct DevShot {
+    scene: DevShotScene,
+    path: PathBuf,
+    /// Photo placed into the first image frame of the cover (image scene).
+    photo: Option<PathBuf>,
+    start: Option<f64>,
+    requested: bool,
+}
+
+impl LumaZineApp {
+    /// Development aid: shows `scene`, saves the window as a PPM image to `path` and closes.
+    /// With `photo`, it is placed into the first image frame of the cover first.
+    pub fn screenshot_and_quit(
+        &mut self,
+        scene: DevShotScene,
+        path: PathBuf,
+        photo: Option<PathBuf>,
+    ) {
+        self.dev_shot = Some(DevShot {
+            scene,
+            path,
+            photo,
+            start: None,
+            requested: false,
+        });
+    }
+
+    fn dev_shot_step(&mut self, ctx: &Context) {
+        let Some(shot) = self.dev_shot.as_mut() else {
+            return;
+        };
+        let now = ctx.input(|i| i.time);
+        let first = shot.start.is_none();
+        let start = *shot.start.get_or_insert(now);
+        let scene = shot.scene;
+        let photo = shot.photo.clone();
+        if first
+            && let Some(photo) = photo
+            && let Ok(asset_id) = self.session.import_photo(&photo)
+            && let Some(slot_id) = self
+                .session
+                .project
+                .spreads
+                .first()
+                .and_then(|s| s.image_slots.first())
+                .map(|s| s.id)
+        {
+            self.run_cmd(ZineCommand::AssignPhoto {
+                spread_index: 0,
+                slot_id,
+                asset_id: Some(asset_id),
+            });
+        }
+        let Some(shot) = self.dev_shot.as_mut() else {
+            return;
+        };
+        if now - start < 0.5 {
+            let cover = self.session.project.spreads.first();
+            match scene {
+                DevShotScene::Text => {
+                    self.editing_text_slot = cover.and_then(|s| s.text_slots.first()).map(|t| t.id);
+                }
+                DevShotScene::Image => {
+                    self.selected_image_slot =
+                        cover.and_then(|s| s.image_slots.first()).map(|t| t.id);
+                }
+            }
+        } else if now - start > 1.2 && !shot.requested {
+            shot.requested = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
+        }
+        let image = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(img) = image {
+            let mut ppm = format!("P6\n{} {}\n255\n", img.width(), img.height()).into_bytes();
+            for px in &img.pixels {
+                ppm.extend_from_slice(&[px.r(), px.g(), px.b()]);
+            }
+            if let Err(e) = std::fs::write(&shot.path, ppm) {
+                eprintln!("screenshot: {e}");
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        ctx.request_repaint();
+    }
+}
+
 impl eframe::App for LumaZineApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.dev_shot_step(ctx);
         // One undo step per gesture (slider drag, frame drag, run of wheel steps).
         self.session
             .set_undo_gesture(lumaprint_ui_kit::edit_gesture(ctx));
@@ -4427,23 +4555,7 @@ fn preview_dpi_for(screen_px_per_mm: f32) -> u32 {
 fn draw_grid_toolbar_button(ui: &mut Ui, tokens: &Tokens, active: bool) -> egui::Response {
     let size = Vec2::new(28.0, 24.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let bg = if active {
-        tokens.accent.gamma_multiply(0.24)
-    } else if resp.hovered() {
-        tokens.hover
-    } else {
-        tokens.field
-    };
-    let border = if active || resp.hovered() {
-        tokens.accent
-    } else {
-        tokens.field_border
-    };
-    let fg = if active {
-        tokens.accent
-    } else {
-        tokens.text_dim
-    };
+    let (bg, border, fg) = tokens.toggle_colors(active, resp.hovered(), true);
 
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(4), bg);
@@ -4478,7 +4590,6 @@ fn draw_spread_grid_overlay(
     project: &ZineProject,
     spread_index: usize,
     style: GridViewStyle,
-    t: &Tokens,
 ) {
     let margins = project.effective_margins(spread_index);
     let cols = project.page_grid_cols.max(1);
@@ -4507,8 +4618,7 @@ fn draw_spread_grid_overlay(
 
     match style {
         GridViewStyle::Blocks => {
-            let line_col = t.accent.gamma_multiply(0.32);
-            let st = Stroke::new(0.8_f32, line_col);
+            let st = Stroke::new(0.6_f32, GRID_GUIDE_COLOR.gamma_multiply(0.7));
             for page_idx in 0..2u8 {
                 let c_off = page_idx.saturating_mul(cols);
                 for c in 0..cols {
@@ -4525,8 +4635,7 @@ fn draw_spread_grid_overlay(
         }
         GridViewStyle::DashedLines => {
             // Classic Scribus / InDesign dashed guide lines across each page's content box
-            let guide_col = t.accent.gamma_multiply(0.48);
-            let st = Stroke::new(0.85_f32, guide_col);
+            let st = Stroke::new(0.7_f32, GRID_GUIDE_COLOR);
             for page_idx in 0..2u8 {
                 let c_off = page_idx.saturating_mul(cols);
                 let first = cell_screen(c_off, 0);
