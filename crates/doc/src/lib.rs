@@ -19,7 +19,7 @@
 
 use lumaprint_cms::{RenderingIntent, SoftproofConfig, WorkingColorSpace};
 use lumaprint_color::{AbwSettings, Rgb8};
-use lumaprint_geom::{FrameAlign, SizeMm};
+use lumaprint_geom::{AxisAlign, FrameAlign, SizeMm};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -564,13 +564,79 @@ pub struct TextSlot {
     pub grid: GridRect,
     pub text: String,
     pub font_family: String,
+    /// Cut of the family: weight (400 regular, 700 bold …), italic, width (5 normal).
+    #[serde(default = "text_weight_default")]
+    pub font_weight: u16,
+    #[serde(default)]
+    pub italic: bool,
+    #[serde(default = "text_stretch_default")]
+    pub font_stretch: u16,
     pub font_size_pt: f32,
     pub align: TextAlign,
+    /// Vertical position of the text in its frame (top / middle / bottom).
+    #[serde(default = "text_v_align_default")]
+    pub v_align: AxisAlign,
+    /// The font size follows the frame: the largest size at which the text fits.
+    #[serde(default)]
+    pub auto_fit: bool,
     pub color: Rgb8,
     pub visible: bool,
 }
 
+fn text_v_align_default() -> AxisAlign {
+    AxisAlign::Start
+}
+
+fn text_weight_default() -> u16 {
+    400
+}
+
+fn text_stretch_default() -> u16 {
+    5
+}
+
+/// Look of a text slot: one style for the whole box.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextSlotFormat {
+    pub font_family: String,
+    pub font_weight: u16,
+    pub italic: bool,
+    pub font_stretch: u16,
+    pub font_size_pt: f32,
+    pub align: TextAlign,
+    pub v_align: AxisAlign,
+    pub auto_fit: bool,
+    pub color: Rgb8,
+}
+
 impl TextSlot {
+    #[must_use]
+    pub fn format(&self) -> TextSlotFormat {
+        TextSlotFormat {
+            font_family: self.font_family.clone(),
+            font_weight: self.font_weight,
+            italic: self.italic,
+            font_stretch: self.font_stretch,
+            font_size_pt: self.font_size_pt,
+            align: self.align,
+            v_align: self.v_align,
+            auto_fit: self.auto_fit,
+            color: self.color,
+        }
+    }
+
+    pub fn set_format(&mut self, format: TextSlotFormat) {
+        self.font_family = format.font_family;
+        self.font_weight = format.font_weight.clamp(1, 1000);
+        self.italic = format.italic;
+        self.font_stretch = format.font_stretch.clamp(1, 9);
+        self.font_size_pt = format.font_size_pt.clamp(1.0, 1000.0);
+        self.align = format.align;
+        self.v_align = format.v_align;
+        self.auto_fit = format.auto_fit;
+        self.color = format.color;
+    }
+
     pub fn new(id: SlotId, role: TextSlotRole, grid: GridRect, text: impl Into<String>) -> Self {
         let (font_size_pt, align) = match role {
             TextSlotRole::CoverTitle => (22.0, TextAlign::Center),
@@ -585,8 +651,13 @@ impl TextSlot {
             grid,
             text: text.into(),
             font_family: String::from("Sans"),
+            font_weight: 400,
+            italic: false,
+            font_stretch: 5,
             font_size_pt,
             align,
+            v_align: AxisAlign::Start,
+            auto_fit: false,
             color: Rgb8::new(30, 30, 30),
             visible: true,
         }

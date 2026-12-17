@@ -48,6 +48,14 @@ Es ist noch die Frage ob es einen richtigen Rich Text Editor gibt, oder ob alle 
 
 Formatierungsmöglichkeiten sollten direkt über der Textbox eingeblendet werden, schlage ich vor.
 
+**Entscheidung:** ein Format pro Textbox (kein Rich Text).
+
+**Umgesetzt:**
+- Stufe 1: gemeinsames Crate `lumaprint-text` (cosmic-text). Bildschirm und Druck setzen den Text identisch (Umbrüche bei jeder Auflösung gleich), Wortumbruch im Rahmen.
+- Stufe 2: Bearbeiten direkt auf dem Bogen. Cursor und Auswahl in der Druckschrift (Maus, Doppelklick = Wort, Tastatur inkl. Wort-/Zeilensprünge, Zwischenablage, IME), Tipp-Folgen als ein Undo-Schritt. Formatleiste in der Aktionsleiste über dem Bogen (Bild aktiv: Bildaktionen, Text aktiv: Formatleiste, sonst leer – gleiche Höhe): Schrift (mit Suche), Schnitt (echte Schnitte der Schrift, auch variable Schriften, z. B. Light, SemiBold Italic, Condensed), Größe, „Anpassen“ (an Rahmen), links/mitte/rechts, oben/mitte/unten, Farbe. Die Texteingabe im Layout-Panel ist entfallen (nur noch Sichtbarkeit).
+
+**Offen (Stufe 3):** Schriftnamen in ihrer eigenen Schrift anzeigen; zuletzt/im Projekt verwendete Schriften oben; LumaPrint-Bildunterschriften auf `lumaprint-text` umstellen.
+
 
 # Notizen
 

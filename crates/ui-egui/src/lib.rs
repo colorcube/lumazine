@@ -26,29 +26,32 @@ use i18n::tr;
 use lumaprint_cms::{IccProfile, RenderingIntent};
 use lumaprint_color::ImageBuffer16;
 use lumaprint_geom::{
-    DisplayUnit, FRAME_ZOOM_MAX, RectMm, SizeMm, frame_pan_after_drag, frame_zoom_after_wheel,
-    place_image_in_frame, pt_to_mm,
+    AxisAlign, DisplayUnit, FRAME_ZOOM_MAX, RectMm, SizeMm, frame_pan_after_drag,
+    frame_zoom_after_wheel, place_image_in_frame,
 };
 use lumaprint_i18n::{Language, set_language};
+use lumaprint_text::TextCursor;
 use lumaprint_ui_kit::{
     CanvasView, DockGeometry, DockInfo, DockLayout, DockOutput, DockPanel, DockSide,
     FilmstripPosition, IMAGE_ACTION_STRIP_HEIGHT, ImageAction, ImageActionState, ImageSection,
     PAGE_CARD_SPACING, PageCard, PageListPosition, PoolAction, PoolConfig, PoolEntry, ResizeHandle,
-    SELECTION_COLOR, SELECTION_HANDLE_FILL, ScreenScale, add_length_drag, add_length_slider,
-    bottom_dock, build_thumbnail_color_image, card_frame, dock_section, draw_dashed_line,
-    draw_dashed_rect, draw_frame_guide, draw_resize_handles, draw_selection_frame,
-    draw_sheet_rulers, fmt_mm, frame_align_controls, frame_align_menu, hit_test_resize_handles,
-    image_action_strip, image_action_strip_frame, image_pool, image_section_controls, left_dock,
-    locale_slider, page_card_size, paint_add_card, paint_page_card, right_dock_header,
-    rulers_toggle, screen_calibration_window, slot_guides_toggle, softproof_menu_entries,
-    softproof_toolbar, sync_wayland_display_space, undo_redo_button, zoom_combo, zoom_menu_entries,
+    SELECTION_COLOR, SELECTION_HANDLE_FILL, ScreenScale, TextBoxOnScreen, TextFormat,
+    add_length_drag, add_length_slider, bottom_dock, build_thumbnail_color_image, card_frame,
+    dock_section, draw_dashed_line, draw_dashed_rect, draw_frame_guide, draw_resize_handles,
+    draw_selection_frame, draw_sheet_rulers, fmt_mm, frame_align_controls, frame_align_menu,
+    hit_test_resize_handles, image_action_strip, image_action_strip_frame, image_pool,
+    image_section_controls, left_dock, locale_slider, page_card_size, paint_add_card,
+    paint_page_card, paint_text_cursor, right_dock_header, rulers_toggle,
+    screen_calibration_window, slot_guides_toggle, softproof_menu_entries, softproof_toolbar,
+    sync_wayland_display_space, text_box_keyboard, text_box_pointer, text_format_bar,
+    undo_redo_button, zoom_combo, zoom_menu_entries,
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
 };
 use lumazine_doc::{
     AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode,
-    PaperProfile, SlotId, TextAlign, TextSlotRole, ZineGeometry, ZineProject,
+    PaperProfile, SlotId, TextAlign, TextSlotFormat, TextSlotRole, ZineGeometry, ZineProject,
 };
 use lumazine_engine::{ZineCommand, ZineSession};
 use lumazine_grid::{
@@ -302,7 +305,10 @@ pub struct LumaZineApp {
     spread_thumbs_dirty: bool,
     /// Text boxes rasterized by `lumaprint-text` in screen resolution (the printed line
     /// breaks), keyed by slot with a hash of text, style and pixel size.
-    text_textures: HashMap<SlotId, (u64, TextureHandle)>,
+    text_textures: HashMap<SlotId, TextBoxTexture>,
+    /// Caret and selection of the text box being edited (`text_cursor_slot`).
+    text_cursor: TextCursor,
+    text_cursor_slot: Option<SlotId>,
     last_applied_theme: Option<(ThemeKind, u32)>,
 }
 
@@ -405,6 +411,8 @@ impl LumaZineApp {
             spread_thumb_textures: HashMap::new(),
             spread_thumbs_dirty: true,
             text_textures: HashMap::new(),
+            text_cursor: TextCursor::default(),
+            text_cursor_slot: None,
             last_applied_theme: None,
         }
     }
@@ -822,6 +830,13 @@ impl LumaZineApp {
         }
 
         self.sync_display_color_space();
+        // The text box that ended editing gives the keyboard focus back (app shortcuts).
+        if let Some(old) = self.text_cursor_slot
+            && self.editing_text_slot != Some(old)
+        {
+            ctx.memory_mut(|m| m.surrender_focus(text_box_id(old)));
+            self.text_cursor_slot = None;
+        }
         self.screen.refresh(ctx);
         self.view.points_per_mm = self.screen.points_per_mm(ctx.pixels_per_point());
         if self.show_screen_calibration {
@@ -1086,7 +1101,8 @@ impl LumaZineApp {
     }
 
     /// Texture of a text box rasterized by `lumaprint-text` at `px_per_mm` screen pixels per
-    /// millimeter, with its size in pixels. Rebuilt only when text, style or size change.
+    /// millimeter, with its size in pixels. Rebuilt only when text, format or size change; the
+    /// effective style (with the *fit to frame* size) is kept for the editor.
     fn text_texture(
         &mut self,
         ctx: &Context,
@@ -1094,7 +1110,6 @@ impl LumaZineApp {
         rect_mm: RectMm,
         px_per_mm: f32,
     ) -> Option<(egui::TextureId, Vec2)> {
-        use std::hash::{Hash, Hasher};
         const MAX_PX: f32 = 4096.0;
         let w = (rect_mm.width_mm as f32 * px_per_mm)
             .ceil()
@@ -1102,35 +1117,22 @@ impl LumaZineApp {
         let h = (rect_mm.height_mm as f32 * px_per_mm)
             .ceil()
             .clamp(1.0, MAX_PX) as usize;
-        let style = lumazine_render::text_style(slot);
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (&slot.text, &style.family, w, h).hash(&mut hasher);
-        (
-            style.size_pt.to_bits(),
-            px_per_mm.to_bits(),
-            style.horizontal.factor().to_bits(),
-        )
-            .hash(&mut hasher);
-        (slot.color.r, slot.color.g, slot.color.b).hash(&mut hasher);
-        let key = hasher.finish();
+        let size_mm = (rect_mm.width_mm as f32, rect_mm.height_mm as f32);
+        let key = text_box_key(slot, size_mm);
         let size = Vec2::new(w as f32, h as f32);
-        if let Some((k, tex)) = self.text_textures.get(&slot.id)
-            && *k == key
+        if let Some(cached) = self.text_textures.get(&slot.id)
+            && cached.key == key
+            && cached.px_per_mm.to_bits() == px_per_mm.to_bits()
         {
-            return Some((tex.id(), size));
+            return Some((cached.texture.id(), size));
         }
+        let style = lumazine_render::text_style(slot, size_mm);
         let mut alpha = vec![0.0_f32; w * h];
-        lumaprint_text::rasterize(
-            &slot.text,
-            &style,
-            (rect_mm.width_mm as f32, rect_mm.height_mm as f32),
-            px_per_mm,
-            |x, y, a| {
-                if let Some(v) = alpha.get_mut(y as usize * w + x as usize) {
-                    *v = v.max(a);
-                }
-            },
-        );
+        lumaprint_text::rasterize(&slot.text, &style, size_mm, px_per_mm, |x, y, a| {
+            if let Some(v) = alpha.get_mut(y as usize * w + x as usize) {
+                *v = v.max(a);
+            }
+        });
         let (r, g, b) = (slot.color.r, slot.color.g, slot.color.b);
         let pixels = alpha
             .into_iter()
@@ -1140,14 +1142,90 @@ impl LumaZineApp {
             size: [w, h],
             pixels,
         };
-        let tex = ctx.load_texture(
+        let texture = ctx.load_texture(
             format!("lumazine_text_{:?}", slot.id),
             image,
             TextureOptions::LINEAR,
         );
-        let id = tex.id();
-        self.text_textures.insert(slot.id, (key, tex));
+        let id = texture.id();
+        self.text_textures.insert(
+            slot.id,
+            TextBoxTexture {
+                key,
+                px_per_mm,
+                texture,
+                style,
+            },
+        );
         Some((id, size))
+    }
+
+    /// Edits the text box `slot` on the canvas: caret and selection with mouse and keyboard,
+    /// clipboard. `rect` is the box on screen at `scale` points per millimeter. The format bar
+    /// sits in the action strip above the canvas.
+    fn edit_text_box(
+        &mut self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        slot: &lumazine_doc::TextSlot,
+        rect: Rect,
+        rect_mm: RectMm,
+        scale: f32,
+    ) {
+        let size_mm = (rect_mm.width_mm as f32, rect_mm.height_mm as f32);
+        if self.text_cursor_slot != Some(slot.id) {
+            self.text_cursor = TextCursor::at(slot.text.len());
+            self.text_cursor_slot = Some(slot.id);
+        }
+        let view = TextBoxOnScreen {
+            id: text_box_id(slot.id),
+            rect,
+            points_per_mm: scale,
+        };
+        let layout_for = |text: &str| {
+            let mut s = slot.clone();
+            s.text = text.to_owned();
+            let style = lumazine_render::text_style(&s, size_mm);
+            lumaprint_text::geometry(text, &style, size_mm)
+        };
+        let style = self
+            .text_textures
+            .get(&slot.id)
+            .filter(|c| c.key == text_box_key(slot, size_mm))
+            .map(|c| c.style.clone());
+        let geo = match style {
+            Some(style) => lumaprint_text::geometry(&slot.text, &style, size_mm),
+            None => layout_for(&slot.text),
+        };
+
+        let mut text = slot.text.clone();
+        let mut cursor = self.text_cursor;
+        text_box_pointer(ui, &view, &text, &mut cursor, &geo);
+        let out = text_box_keyboard(ui, view.id, &mut text, &mut cursor, layout_for);
+        self.text_cursor = cursor;
+        if out.changed {
+            self.run_cmd(ZineCommand::UpdateTextSlot {
+                spread_index: self.active_spread,
+                slot_id: slot.id,
+                text: text.clone(),
+                visible: slot.visible,
+            });
+        }
+        if out.undo && self.session.undo() {
+            self.mark_all_previews_dirty();
+            self.clamp_indices();
+        }
+        if out.redo && self.session.redo() {
+            self.mark_all_previews_dirty();
+            self.clamp_indices();
+        }
+        if out.done {
+            self.editing_text_slot = None;
+            return;
+        }
+        let geo = if out.changed { layout_for(&text) } else { geo };
+        let ink = Color32::from_rgb(slot.color.r, slot.color.g, slot.color.b);
+        paint_text_cursor(ui, painter, &view, &self.text_cursor, &geo, ink);
     }
 
     fn ensure_pool_thumbnails(&mut self, ctx: &Context) {
@@ -2147,7 +2225,8 @@ impl LumaZineApp {
                         let mut clicked_image_slot: Option<SlotId> = None;
                         let mut clicked_text_slot: Option<SlotId> = None;
                         let mut clicked_selected_handle = false;
-                        let mut inline_text_editor_rect: Option<(SlotId, Rect)> = None;
+                        let mut inline_text_editor_rect: Option<(SlotId, Rect, lumaprint_geom::RectMm)> =
+                            None;
                         let margins = self.session.project.effective_margins(self.active_spread);
                         let page_cols = self.session.project.page_grid_cols;
                         let page_rows = self.session.project.page_grid_rows;
@@ -2289,6 +2368,11 @@ impl LumaZineApp {
                                 }
                         }
 
+                        // Dragging inside the edited text box selects text, it does not drag
+                        // the photo below.
+                        let editing_text_rect = selected_handle_target
+                            .and_then(|(_, is_text, _, _, r)| is_text.then_some(r));
+
                         // 1. IMAGE SLOTS (cool blue/gray frames, interactive 8-handle resize + move handle + drag-drop)
                         let mut hit_any_slot = false;
                         for (idx, srect) in solved.image_rects.iter().enumerate() {
@@ -2377,7 +2461,8 @@ impl LumaZineApp {
                                 && self.grid_drag.is_none()
                                 && self.active_drag.is_none()
                                 && let Some(pos) = drag_origin
-                                    && r.contains(pos) {
+                                    && r.contains(pos)
+                                    && !editing_text_rect.is_some_and(|tr| tr.contains(pos)) {
                                         if shift_pan_mod {
                                             if slot_asset.is_some() {
                                                 self.selected_image_slot = Some(srect.slot_id);
@@ -2608,7 +2693,7 @@ impl LumaZineApp {
                                 draw_selection_frame(&painter, r);
                                 draw_resize_handles(&painter, r, hover_pos);
                                 draw_move_handle(&painter, move_handle_rect(r, canvas_rect), hover_pos);
-                                inline_text_editor_rect = Some((tslot.id, r));
+                                inline_text_editor_rect = Some((tslot.id, r, trect.rect_mm));
                             } else {
                                 if self.show_slot_guides || is_hovered {
                                     let frame_col = if is_hovered {
@@ -2632,7 +2717,9 @@ impl LumaZineApp {
                                     );
                                 }
 
-                                if tslot.text.is_empty() {
+                            }
+                            if tslot.text.is_empty() {
+                                if !is_editing {
                                     let (anchor, pos) = match tslot.align {
                                         TextAlign::Left => (Align2::LEFT_TOP, r.left_top()),
                                         TextAlign::Center => (Align2::CENTER_TOP, r.center_top()),
@@ -2645,7 +2732,9 @@ impl LumaZineApp {
                                         FontId::proportional(12.0),
                                         TEXT_FRAME_COLOR.gamma_multiply(0.75),
                                     );
-                                } else {
+                                }
+                            } else {
+                                {
                                     // Same layout engine as the print: the screen shows the
                                     // printed line breaks.
                                     let ppp = ctx.pixels_per_point();
@@ -2683,8 +2772,9 @@ impl LumaZineApp {
                             }
                         }
 
-                        // Render inline on-page TextEdit directly over the active TextSlot!
-                        if let Some((tid, rect)) = inline_text_editor_rect
+                        // Edit the selected text box directly on the page (caret, selection,
+                        // format bar), laid out exactly like the print.
+                        if let Some((tid, rect, rect_mm)) = inline_text_editor_rect
                             && let Some(tslot) = self
                                 .session
                                 .project
@@ -2692,34 +2782,9 @@ impl LumaZineApp {
                                 .get(self.active_spread)
                                 .and_then(|s| s.find_text_slot(tid))
                                 .cloned()
-                            {
-                                let mut edited = tslot.text.clone();
-                                let font_px =
-                                    ((pt_to_mm(f64::from(tslot.font_size_pt)) as f32) * scale)
-                                        .clamp(10.0, 96.0);
-                                let ink =
-                                    Color32::from_rgb(tslot.color.r, tslot.color.g, tslot.color.b);
-                                egui::Area::new(egui::Id::new(("inline_text_edit", self.active_spread, tid)))
-                                    .fixed_pos(rect.min)
-                                    .order(egui::Order::Foreground)
-                                    .show(ctx, |ui| {
-                                        let te = egui::TextEdit::multiline(&mut edited)
-                                            .font(FontId::proportional(font_px))
-                                            .text_color(ink)
-                                            .frame(false)
-                                            .desired_width(rect.width().max(40.0));
-                                        let te_resp = ui.add_sized(rect.size().max(Vec2::new(40.0, 24.0)), te);
-                                        te_resp.request_focus();
-                                    });
-                                if edited != tslot.text {
-                                    self.run_cmd(ZineCommand::UpdateTextSlot {
-                                        spread_index: self.active_spread,
-                                        slot_id: tid,
-                                        text: edited,
-                                        visible: tslot.visible,
-                                    });
-                                }
-                            }
+                        {
+                            self.edit_text_box(ui, &painter, &tslot, rect, rect_mm, scale);
+                        }
 
                         // Shift + Mouse Wheel over occupied image slot -> zoom image inside frame (matching LumaPrint)
                         let shift_scroll = ctx.input(|i| {
@@ -3025,8 +3090,86 @@ impl LumaZineApp {
         })
     }
 
+    /// Action strip above the canvas, always the same height: the format bar while a text box
+    /// is edited, the image actions while an image frame is selected, otherwise empty.
+    /// Format bar of the edited text box in the action strip.
+    fn draw_text_format_strip(&mut self, ui: &mut Ui, slot: &lumazine_doc::TextSlot) {
+        let t = self.tokens;
+        // Size *fit to frame* gives, from the text box as last drawn.
+        let fitted = slot
+            .auto_fit
+            .then(|| self.text_textures.get(&slot.id).map(|c| c.style.size_pt))
+            .flatten();
+        let mut format = TextFormat {
+            family: slot.font_family.clone(),
+            weight: slot.font_weight,
+            italic: slot.italic,
+            stretch: slot.font_stretch,
+            size_pt: slot.font_size_pt,
+            horizontal: match slot.align {
+                TextAlign::Left => AxisAlign::Start,
+                TextAlign::Center => AxisAlign::Center,
+                TextAlign::Right => AxisAlign::End,
+            },
+            vertical: slot.v_align,
+            auto_fit: slot.auto_fit,
+            color: [slot.color.r, slot.color.g, slot.color.b],
+        };
+        let changed = ui
+            .horizontal_centered(|ui| text_format_bar(ui, &t, &mut format, fitted))
+            .inner;
+        if changed {
+            self.run_cmd(ZineCommand::SetTextSlotFormat {
+                spread_index: self.active_spread,
+                slot_id: slot.id,
+                format: TextSlotFormat {
+                    font_family: format.family,
+                    font_weight: format.weight,
+                    italic: format.italic,
+                    font_stretch: format.stretch,
+                    font_size_pt: format.size_pt,
+                    align: match format.horizontal {
+                        AxisAlign::Start => TextAlign::Left,
+                        AxisAlign::Center => TextAlign::Center,
+                        AxisAlign::End => TextAlign::Right,
+                    },
+                    v_align: format.vertical,
+                    auto_fit: format.auto_fit,
+                    color: lumaprint_color::Rgb8::new(
+                        format.color[0],
+                        format.color[1],
+                        format.color[2],
+                    ),
+                },
+            });
+        }
+    }
+
     fn draw_canvas_top_action_strip(&mut self, ui: &mut Ui) {
         let t = self.tokens;
+        let crop_popup_id = ui.make_persistent_id("frame_crop_popup");
+        let align_popup_id = ui.make_persistent_id("frame_align_popup");
+        let text_slot = self.editing_text_slot.and_then(|id| {
+            self.session
+                .project
+                .spreads
+                .get(self.active_spread)
+                .and_then(|s| s.find_text_slot(id))
+                .cloned()
+        });
+        if text_slot.is_some() || self.selected_image_slot.is_none() {
+            // The image popups belong to the image actions.
+            if ui.memory(|m| m.is_popup_open(crop_popup_id) || m.is_popup_open(align_popup_id)) {
+                ui.memory_mut(|m| m.close_popup());
+            }
+        }
+        if let Some(slot) = text_slot {
+            self.draw_text_format_strip(ui, &slot);
+            return;
+        }
+        if self.selected_image_slot.is_none() {
+            return;
+        }
 
         let active_slot = self.selected_image_slot.and_then(|id| {
             self.session
@@ -3037,8 +3180,6 @@ impl LumaZineApp {
                 .cloned()
         });
         let enabled = active_slot.as_ref().is_some_and(|s| s.asset_id.is_some());
-        let crop_popup_id = ui.make_persistent_id("frame_crop_popup");
-        let align_popup_id = ui.make_persistent_id("frame_align_popup");
 
         ui.horizontal(|ui| {
             let state = ImageActionState {
@@ -3807,7 +3948,7 @@ impl LumaZineApp {
             for ts in text_slots {
                 card_frame(&t).show(ui, |ui| {
                     let mut visible = ts.visible;
-                    let mut text = ts.text.clone();
+                    let text = ts.text.clone();
                     let mut changed = false;
                     ui.horizontal(|ui| {
                         changed |= ui
@@ -3818,9 +3959,6 @@ impl LumaZineApp {
                             self.selected_image_slot = None;
                         }
                     });
-                    if visible {
-                        changed |= ui.text_edit_multiline(&mut text).changed();
-                    }
                     if changed {
                         self.run_cmd(ZineCommand::UpdateTextSlot {
                             spread_index: self.active_spread,
@@ -4074,6 +4212,37 @@ impl eframe::App for LumaZineApp {
 // =============================================================================
 // LumaPrint-matched Visual Helpers
 // =============================================================================
+
+/// A text box texture with the key of text, format and frame size it shows, and the effective
+/// style (with the *fit to frame* size).
+struct TextBoxTexture {
+    key: u64,
+    px_per_mm: f32,
+    texture: TextureHandle,
+    style: lumaprint_text::TextStyle,
+}
+
+/// Hash of everything that changes how a text slot looks in a frame of `size_mm`.
+fn text_box_key(slot: &lumazine_doc::TextSlot, size_mm: (f32, f32)) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&slot.text, &slot.font_family, slot.font_size_pt.to_bits()).hash(&mut h);
+    (slot.font_weight, slot.italic, slot.font_stretch).hash(&mut h);
+    (
+        slot.align as u8,
+        slot.v_align.factor().to_bits(),
+        slot.auto_fit,
+    )
+        .hash(&mut h);
+    (slot.color.r, slot.color.g, slot.color.b).hash(&mut h);
+    (size_mm.0.to_bits(), size_mm.1.to_bits()).hash(&mut h);
+    h.finish()
+}
+
+/// Widget id of the on-canvas editor of a text slot (holds the keyboard focus while editing).
+fn text_box_id(slot: SlotId) -> egui::Id {
+    egui::Id::new(("lumazine_text_box", slot))
+}
 
 /// Preview resolutions: the smallest step that covers the screen resolution of the sheet.
 const PREVIEW_DPI_STEPS: [u32; 4] = [150, 225, 300, 400];
@@ -4694,5 +4863,80 @@ mod tests {
             (ctx.zoom_factor() - 1.0).abs() < 1e-4,
             "GUI zoom must stay 1.0"
         );
+    }
+
+    #[test]
+    fn text_box_is_edited_on_the_page() {
+        let mut app = LumaZineApp::new();
+        let ctx = Context::default();
+        let frame = |time: f64, events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1520.0, 960.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let title = |app: &LumaZineApp| app.session.project.spreads[0].text_slots[0].text.clone();
+        let key = |key: Key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+
+        let _ = ctx.run(frame(0.0, vec![]), |ctx| app.render_ui(ctx));
+        app.editing_text_slot = app.session.project.spreads[0]
+            .text_slots
+            .first()
+            .map(|t| t.id);
+        let before = title(&app);
+        let _ = ctx.run(frame(0.1, vec![]), |ctx| app.render_ui(ctx));
+        assert!(
+            ctx.wants_keyboard_input(),
+            "the text box holds the keyboard focus"
+        );
+
+        // Typing appends at the caret (end of the text), Backspace deletes, Enter breaks.
+        let typed = vec![
+            egui::Event::Text("!x".into()),
+            key(Key::Backspace),
+            key(Key::Enter),
+            egui::Event::Text("Ö".into()),
+        ];
+        let _ = ctx.run(frame(0.2, typed), |ctx| {
+            app.session
+                .set_undo_gesture(lumaprint_ui_kit::edit_gesture(ctx));
+            app.render_ui(ctx);
+        });
+        assert_eq!(title(&app), format!("{before}!\nÖ"));
+
+        // Home + Shift+End selects the line, typing replaces it.
+        let select = vec![
+            key(Key::Home),
+            egui::Event::Key {
+                key: Key::End,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            },
+            egui::Event::Text("Zwei".into()),
+        ];
+        let _ = ctx.run(frame(0.4, select), |ctx| {
+            app.session
+                .set_undo_gesture(lumaprint_ui_kit::edit_gesture(ctx));
+            app.render_ui(ctx);
+        });
+        assert_eq!(title(&app), format!("{before}!\nZwei"));
+
+        // The typing run is a single undo step.
+        assert!(app.session.undo());
+        assert_eq!(title(&app), before);
+
+        // Escape ends editing and gives the keyboard back to the app.
+        let _ = ctx.run(frame(2.0, vec![key(Key::Escape)]), |ctx| app.render_ui(ctx));
+        let _ = ctx.run(frame(2.1, vec![]), |ctx| app.render_ui(ctx));
+        assert_eq!(app.editing_text_slot, None);
+        assert!(!ctx.wants_keyboard_input());
     }
 }

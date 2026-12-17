@@ -24,7 +24,7 @@ use lumaprint_cups::{
 use lumaprint_geom::FrameAlign;
 use lumazine_doc::{
     AssetId, DocError, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode, PageMarginsMm,
-    PaperProfile, SlotId, TextSlot, TextSlotRole, ZineGeometry, ZineProject,
+    PaperProfile, SlotId, TextSlot, TextSlotFormat, TextSlotRole, ZineGeometry, ZineProject,
 };
 use lumazine_grid::{
     BuiltinTemplate, GridError, PageSide, apply_page_template, apply_spread_template,
@@ -137,6 +137,12 @@ pub enum ZineCommand {
         slot_id: SlotId,
         text: String,
         visible: bool,
+    },
+    /// Font, size, alignment, *fit to frame* and color of a text slot.
+    SetTextSlotFormat {
+        spread_index: usize,
+        slot_id: SlotId,
+        format: TextSlotFormat,
     },
     SetCoverPaper(Option<PaperProfile>),
     SetInnerPaper(PaperProfile),
@@ -734,6 +740,21 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
                     slot_id,
                 })?;
             slot.align = align;
+        }
+        ZineCommand::SetTextSlotFormat {
+            spread_index,
+            slot_id,
+            format,
+        } => {
+            let slot = project
+                .spreads
+                .get_mut(spread_index)
+                .and_then(|s| s.find_text_slot_mut(slot_id))
+                .ok_or(EngineError::SlotNotFound {
+                    spread_index,
+                    slot_id,
+                })?;
+            slot.set_format(format);
         }
         ZineCommand::UpdateTextSlot {
             spread_index,

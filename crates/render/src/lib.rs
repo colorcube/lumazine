@@ -666,20 +666,29 @@ fn draw_mark_line_mm(canvas: &mut ImageBuffer16, mark: MarkLineMm, color: Rgb16,
     }
 }
 
-/// Text style of a text slot for `lumaprint-text` (also used by the editor canvas, so the
-/// screen shows the printed line breaks).
+/// Text style of a text slot in a frame of `size_mm` for `lumaprint-text` (also used by the
+/// editor canvas, so the screen shows the printed line breaks). With *fit to frame* the font
+/// size is the largest at which the text fits.
 #[must_use]
-pub fn text_style(slot: &TextSlot) -> TextStyle {
-    TextStyle {
+pub fn text_style(slot: &TextSlot, size_mm: (f32, f32)) -> TextStyle {
+    let mut style = TextStyle {
         family: slot.font_family.clone(),
+        weight: slot.font_weight,
+        italic: slot.italic,
+        stretch: slot.font_stretch,
         size_pt: slot.font_size_pt,
         horizontal: match slot.align {
             TextAlign::Left => AxisAlign::Start,
             TextAlign::Center => AxisAlign::Center,
             TextAlign::Right => AxisAlign::End,
         },
+        vertical: slot.v_align,
         ..TextStyle::default()
+    };
+    if slot.auto_fit {
+        style.size_pt = lumaprint_text::fit_font_size(&slot.text, &style, size_mm);
     }
+    style
 }
 
 /// Rasterizes a text slot onto the 16-bit canvas with anti-aliased alpha blending.
@@ -699,10 +708,11 @@ fn draw_text_slot(
     let clip_y1 = mm_to_dots(clip_mm.y_mm + clip_mm.height_mm, dpi).clamp(0, canvas.height as i32);
     let ink = srgb_to_canvas(slot.color, canvas_space);
     let px_per_mm = (f64::from(dpi) / MM_PER_INCH) as f32;
+    let size_mm = (rect_mm.width_mm as f32, rect_mm.height_mm as f32);
     lumaprint_text::rasterize(
         &slot.text,
-        &text_style(slot),
-        (rect_mm.width_mm as f32, rect_mm.height_mm as f32),
+        &text_style(slot, size_mm),
+        size_mm,
         px_per_mm,
         |x, y, alpha| {
             let (px, py) = (x0 + x, y0 + y);
