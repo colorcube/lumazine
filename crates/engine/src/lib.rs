@@ -1498,7 +1498,9 @@ mod tests {
         );
         let args = build_lp_command_args(&req, Path::new("/tmp/inner.png")).join(" ");
         assert!(req.borderless);
-        assert!(args.contains("scaling=100"), "{args}");
+        // Scaled to the page (`scaling=100`, or `print-scaling=fill` with LumaPrint's borderless
+        // fix), never placed at `ppi`.
+        assert!(args.contains("scaling="), "{args}");
         assert!(!args.contains("ppi="), "{args}");
     }
 
