@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 lumaprint-geom = { workspace = true }
+lumaprint-doc = { workspace = true }
 lumaprint-color = { workspace = true }
 lumaprint-cms = { workspace = true }
 serde = { workspace = true }

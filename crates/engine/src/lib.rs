@@ -19,7 +19,7 @@ use lumaprint_cms::{CmsError, IccProfile};
 use lumaprint_codecs::{CodecError, load_image_file, save_png8_with_dpi};
 use lumaprint_cups::{
     CupsError, CupsSpoolRequest, DriverColorControl, SystemPrinter, build_lp_command_args,
-    discover_system_printers, submit_cups_job,
+    discover_system_printers, set_sheet_raster_options, submit_cups_job, verify_printer_reachable,
 };
 use lumaprint_geom::FrameAlign;
 use lumazine_doc::{
@@ -270,6 +270,38 @@ impl ZineSession {
     /// Discovers installed CUPS printers on the system via `lumaprint-cups`.
     pub fn refresh_printers(&mut self) {
         self.printers = discover_system_printers();
+        self.adopt_default_printer();
+    }
+
+    /// Papers without a known printer queue take the default printer (else the first) with its
+    /// driver defaults, as LumaPrint does; without printers nothing changes. Not an undo step.
+    pub fn adopt_default_printer(&mut self) {
+        let Some(sp) = self
+            .printers
+            .iter()
+            .find(|p| p.is_default)
+            .or_else(|| self.printers.first())
+            .cloned()
+        else {
+            return;
+        };
+        let printers = &self.printers;
+        let setup = &mut self.project.print_setup;
+        for paper in std::iter::once(&mut setup.inner_paper).chain(setup.cover_paper.as_mut()) {
+            if printers.iter().any(|p| p.queue_name == paper.queue_name) {
+                continue;
+            }
+            let mut settings = paper.printer_settings();
+            let caps = &sp.capabilities;
+            settings.select_queue(
+                sp.queue_name.clone(),
+                caps.default_page_size(),
+                caps.default_media_type(),
+                caps.default_input_slot(),
+                caps.default_resolution(),
+            );
+            paper.set_printer_settings(&settings);
+        }
     }
 
     /// Imports an image file into the project's photo pool (decoding 16-bit pixels + embedded ICC).
@@ -467,40 +499,115 @@ impl ZineSession {
     }
 
     /// Builds a `CupsSpoolRequest` for a sheet paper profile, automatically preventing double color management.
-    pub fn build_cups_request(&self, paper: &PaperProfile, job_title: String) -> CupsSpoolRequest {
-        let driver_color_control = self
+    /// The PPD page size of `paper`'s printer that matches the print sheet of the geometry
+    /// (either orientation, ±1 mm), as code and label. `None` without a printer or a match.
+    #[must_use]
+    pub fn sheet_page_size(&self, paper: &PaperProfile) -> Option<(String, String)> {
+        let printer = self
             .printers
             .iter()
-            .find(|p| p.queue_name == paper.queue_name)
+            .find(|p| p.queue_name == paper.queue_name)?;
+        let sheet = self.project.geometry.sheet_size;
+        let (a, b) = (
+            sheet.width_mm.min(sheet.height_mm),
+            sheet.width_mm.max(sheet.height_mm),
+        );
+        printer
+            .capabilities
+            .page_sizes
+            .iter()
+            // Borderless variants are chosen when sending (`set_sheet_raster_options`).
+            .filter(|c| !c.code.contains('.'))
+            .find(|c| {
+                printer
+                    .capabilities
+                    .resolve_page_size_mm(&c.code)
+                    .is_some_and(|sz| {
+                        let (w, h) = (sz.width_mm.min(sz.height_mm), sz.width_mm.max(sz.height_mm));
+                        (w - a).abs() <= 1.0 && (h - b).abs() <= 1.0
+                    })
+            })
+            .map(|c| (c.code.clone(), c.label.clone()))
+    }
+
+    /// The `lp` request for one sheet side rendered at `dpi`: options of `paper`, borderless page
+    /// size and raster options as LumaPrint sends them ([`set_sheet_raster_options`]).
+    pub fn build_cups_request(
+        &self,
+        paper: &PaperProfile,
+        job_title: String,
+        dpi: u32,
+    ) -> CupsSpoolRequest {
+        let printer = self
+            .printers
+            .iter()
+            .find(|p| p.queue_name == paper.queue_name);
+        let driver_color_control = printer
             .map(|p| p.capabilities.driver_color_control)
             .unwrap_or(DriverColorControl::EpsonEscpr {
                 supports_advanced_bw: true,
             });
 
-        let mut extra_options = BTreeMap::new();
-        extra_options.insert(String::from("ppi"), paper.render_dpi.to_string());
+        let extra_options = BTreeMap::new();
         let app_manages_color = paper.icc_profile_path.is_some() || paper.abw.is_some();
+        let caps = printer.map(|p| &p.capabilities);
+        // The resolution as a choice of the driver: a generic code (e.g. "5760x1440dpi") maps
+        // to the driver's keyword (e.g. "CarbonBlack"), an unknown one to the default.
+        let resolution = caps
+            .and_then(|c| {
+                let find = |code: &str| {
+                    c.resolutions
+                        .iter()
+                        .find(|r| r.code.eq_ignore_ascii_case(code))
+                        .map(|r| r.code.clone())
+                };
+                find(&paper.resolution)
+                    .or_else(|| {
+                        lumaprint_doc::PrintQuality::from_cups_resolution_code(&paper.resolution)
+                            .and_then(|q| q.ppd_choice_aliases().iter().find_map(|a| find(a)))
+                    })
+                    .or_else(|| (!c.resolutions.is_empty()).then(|| c.default_resolution()))
+            })
+            .unwrap_or_else(|| paper.resolution.clone());
+        let overcoat =
+            matches!(driver_color_control, DriverColorControl::EpsonEscpr { .. }).then(|| {
+                String::from(if paper.detailed.black_enhance_overcoat {
+                    "On"
+                } else {
+                    "Off"
+                })
+            });
 
-        CupsSpoolRequest {
+        let mut req = CupsSpoolRequest {
             queue_name: paper.queue_name.clone(),
             job_title,
             copies: 1,
-            page_size: paper.cups_page_size.clone(),
+            page_size: self
+                .sheet_page_size(paper)
+                .map_or_else(|| paper.cups_page_size.clone(), |(code, _)| code),
             media_type: paper.media_type.clone(),
             input_slot: paper.input_slot.clone(),
-            resolution: paper.resolution.clone(),
-            resolution_option_key: paper.resolution_option_key.clone(),
+            resolution,
+            resolution_option_key: caps.map_or_else(
+                || paper.resolution_option_key.clone(),
+                |c| c.resolution_option_key.clone(),
+            ),
             borderless: self.project.geometry.printer_margin_mm <= 0.01,
             app_manages_color,
             driver_color_control,
             user_media_id: paper.user_media_id,
             print_duty: None,
             drying_time: paper.drying_time,
-            bottom_edge_priority: None,
+            bottom_edge_priority: paper.detailed.bottom_edge_priority.then_some(true),
             rubbing_reduction: None,
-            overcoat: None,
+            overcoat,
             extra_options,
-        }
+        };
+        let ppd_page_sizes = printer
+            .map(|p| p.capabilities.page_sizes.as_slice())
+            .unwrap_or_default();
+        set_sheet_raster_options(&mut req, ppd_page_sizes, dpi);
+        req
     }
 
     /// Executes one guided manual duplex print pass (`CoverFront`, `CoverBack`, `InnerFronts`, `InnerBacks`).
@@ -524,6 +631,15 @@ impl ZineSession {
             return Err(EngineError::NoPrinterConfigured);
         }
 
+        if !dry_run {
+            // Before rendering: an unreachable printer fails at once, not after the first sheet.
+            let known_uri = self
+                .printers
+                .iter()
+                .find(|p| p.queue_name == paper.queue_name)
+                .map(|p| p.device_uri.as_str());
+            verify_printer_reachable(&paper.queue_name, known_uri)?;
+        }
         let icc = load_optional_icc(paper)?;
         let dpi = paper.render_dpi.max(150);
         let temp_dir = tempfile::tempdir().map_err(|e| EngineError::Io(e.to_string()))?;
@@ -539,7 +655,7 @@ impl ZineSession {
                 side_pages.left_page,
                 side_pages.right_page
             );
-            let req = self.build_cups_request(paper, job_title);
+            let req = self.build_cups_request(paper, job_title, dpi);
             let spool_path = temp_dir.path().join(format!(
                 "sheet_{}_{:?}.png",
                 side_pages.sheet_index + 1,
@@ -1301,10 +1417,12 @@ mod tests {
         let cover_req = session.build_cups_request(
             session.project.print_setup.paper_for_sheet(true),
             String::from("Cover Front"),
+            720,
         );
         let inner_req = session.build_cups_request(
             session.project.print_setup.paper_for_sheet(false),
             String::from("Inner Front"),
+            720,
         );
 
         let cover_args = build_lp_command_args(&cover_req, Path::new("/tmp/cover.png")).join(" ");
@@ -1315,6 +1433,73 @@ mod tests {
         assert!(cover_args.contains("UserMediaID=1"));
         assert!(inner_args.contains("UserMediaID=2"));
         assert!(inner_args.contains("MediaType=VelvetFineArt"));
+        // With a printer margin: bordered, raster at the render resolution.
+        assert!(inner_args.contains("ppi=720"));
+    }
+
+    #[test]
+    fn papers_take_the_default_printer_and_the_page_size_of_the_sheet() {
+        let caps = lumaprint_cups::parse_lpoptions_and_ppd(
+            "PageSize/Media Size: Letter *A4 A4.Borderless A3\n\
+             MediaType/Media Type: *VelvetFineArt PremiumGlossy\n\
+             InputSlot/Paper Source: *Rear FrontFineArt\n\
+             Resolution/Resolution: 360dpi *720dpi Max\n",
+            None,
+        );
+        let printer = SystemPrinter {
+            queue_name: String::from("Epson_Test"),
+            display_name: String::from("Epson Test"),
+            device_uri: String::new(),
+            is_default: true,
+            state_message: String::new(),
+            capabilities: caps,
+        };
+        let geometry = ZineGeometry {
+            printer_margin_mm: 0.0,
+            ..ZineGeometry::default()
+        };
+        let mut session =
+            ZineSession::new(ZineProject::new("Printer", geometry, 8).expect("valid"));
+        session.printers = vec![printer];
+        session.adopt_default_printer();
+        let paper = session.project.print_setup.inner_paper.clone();
+        assert_eq!(paper.queue_name, "Epson_Test");
+        assert_eq!(paper.media_type, "VelvetFineArt");
+        assert_eq!(paper.resolution, "720dpi");
+
+        // A4 landscape sheet -> PPD page size A4; borderless -> its .Borderless variant.
+        let (code, _) = session
+            .sheet_page_size(&paper)
+            .expect("A4 matches the sheet");
+        assert_eq!(code, "A4");
+        let req = session.build_cups_request(&paper, String::from("Inner"), 720);
+        assert_eq!(req.page_size, "A4.Borderless");
+        assert_eq!(
+            req.extra_options.get("ppi").map(String::as_str),
+            Some("720")
+        );
+        // A generic driver (no Epson PPD) gets no overcoat option, as in LumaPrint.
+        assert_eq!(req.overcoat, None);
+    }
+
+    #[test]
+    fn borderless_sheets_avoid_the_two_by_two_split_without_a_borderless_page_size() {
+        let geometry = ZineGeometry {
+            printer_margin_mm: 0.0,
+            ..ZineGeometry::default()
+        };
+        let mut proj = ZineProject::new("Borderless", geometry, 8).expect("valid");
+        proj.print_setup.inner_paper.queue_name = String::from("Unknown_Queue");
+        let session = ZineSession::new(proj);
+        let req = session.build_cups_request(
+            session.project.print_setup.paper_for_sheet(false),
+            String::from("Inner"),
+            720,
+        );
+        let args = build_lp_command_args(&req, Path::new("/tmp/inner.png")).join(" ");
+        assert!(req.borderless);
+        assert!(args.contains("scaling=100"), "{args}");
+        assert!(!args.contains("ppi="), "{args}");
     }
 
     #[test]

@@ -35,6 +35,7 @@ lumaprint-color = { path = "../LumaPrint/crates/color" }
 lumaprint-cms = { path = "../LumaPrint/crates/cms" }
 lumaprint-codecs = { path = "../LumaPrint/crates/codecs" }
 lumaprint-cups = { path = "../LumaPrint/crates/cups" }
+lumaprint-doc = { path = "../LumaPrint/crates/doc" }
 lumaprint-ipp = { path = "../LumaPrint/crates/ipp" }
 lumaprint-ui-kit = { path = "../LumaPrint/crates/ui-kit" }
 lumaprint-text = { path = "../LumaPrint/crates/text" }

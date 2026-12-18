@@ -25,6 +25,7 @@ use egui::{
 use i18n::tr;
 use lumaprint_cms::{IccProfile, RenderingIntent};
 use lumaprint_color::ImageBuffer16;
+use lumaprint_doc::PrinterSettings;
 use lumaprint_geom::{
     AxisAlign, DisplayUnit, RectMm, SizeMm, frame_pan_after_drag, frame_zoom_after_wheel,
     place_image_in_frame,
@@ -48,6 +49,9 @@ use lumaprint_ui_kit::{
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
+};
+use lumaprint_ui_kit::{
+    PrinterSettingsAction, PrinterSettingsView, printer_settings_section, truncate_label,
 };
 use lumazine_doc::{
     AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode,
@@ -296,6 +300,8 @@ pub struct LumaZineApp {
     pub pool_unused_only: bool,
     pub show_about_modal: bool,
     pub status_message: String,
+    /// Result of the last print pass (shown below the print buttons): text, failed.
+    print_status: Option<(String, bool)>,
 
     // Internal Drag & Drop + Interactive Grid Resize/Move/Create state
     active_drag: Option<DragPayload>,
@@ -421,6 +427,7 @@ impl LumaZineApp {
             pool_unused_only: false,
             show_about_modal: false,
             status_message: String::new(),
+            print_status: None,
             active_drag: None,
             grid_drag: None,
             last_drag_pos: None,
@@ -4473,107 +4480,41 @@ impl LumaZineApp {
     }
 
     fn ui_section_print_and_duplex(&mut self, ui: &mut Ui) {
-        let printers: Vec<String> = self
-            .session
-            .printers
-            .iter()
-            .map(|p| p.queue_name.clone())
-            .collect();
-        let mut inner = self.session.project.print_setup.inner_paper.clone();
-        let mut inner_changed = false;
+        let t = self.tokens;
+        let inner = self.session.project.print_setup.inner_paper.clone();
+        let has_cover = self.session.project.print_setup.cover_paper.is_some();
 
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("printer_select_cb")
-                .selected_text(if inner.queue_name.is_empty() {
-                    tr!("(Select printer)")
-                } else {
-                    inner.queue_name.as_str()
-                })
-                .show_ui(ui, |ui| {
-                    for q in &printers {
-                        inner_changed |= ui
-                            .selectable_value(&mut inner.queue_name, q.clone(), q)
-                            .changed();
-                    }
-                });
-            if ui.small_button("↻").clicked() {
-                self.session.refresh_printers();
-            }
-        });
-
-        ui.horizontal(|ui| {
-            ui.label(tr!("Inner ICC:"));
-            let label = inner
-                .icc_profile_path
-                .as_ref()
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| tr!("None (Driver)").to_string());
-            if ui.small_button(label).clicked()
-                && let Some(p) = rfd::FileDialog::new()
-                    .add_filter("ICC Profile", &["icc", "icm"])
-                    .pick_file()
-            {
-                inner.icc_profile_path = Some(p);
-                inner_changed = true;
-            }
-        });
-
-        egui::ComboBox::from_label(tr!("Intent"))
-            .selected_text(format!("{:?}", inner.rendering_intent))
-            .show_ui(ui, |ui| {
-                for intent in RenderingIntent::ALL {
-                    inner_changed |= ui
-                        .selectable_value(
-                            &mut inner.rendering_intent,
-                            intent,
-                            format!("{intent:?}"),
-                        )
-                        .changed();
-                }
-            });
-
-        if inner_changed {
-            self.run_cmd(ZineCommand::SetInnerPaper(inner.clone()));
+        ui.label(
+            RichText::new(if has_cover {
+                tr!("Inner paper")
+            } else {
+                tr!("Paper")
+            })
+            .strong(),
+        );
+        if let Some(next) = self.paper_settings_card(ui, &t, "inner_paper", &inner) {
+            self.run_cmd(ZineCommand::SetInnerPaper(next));
         }
 
-        let mut has_cover = self.session.project.print_setup.cover_paper.is_some();
+        ui.add_space(6.0);
+        let mut separate = has_cover;
         if ui
-            .checkbox(&mut has_cover, tr!("Separate Cover Paper / ICC"))
+            .checkbox(&mut separate, tr!("Separate cover paper"))
+            .on_hover_text(tr!(
+                "The cover sheet is printed on its own paper, with its own printer settings and ICC profile."
+            ))
             .changed()
         {
-            let next_cover = if has_cover {
-                Some(PaperProfile {
-                    name: String::from("Cover Fine Art"),
-                    ..inner.clone()
-                })
-            } else {
-                None
-            };
+            let next_cover = separate.then(|| PaperProfile {
+                name: String::from("Cover Fine Art"),
+                ..inner.clone()
+            });
             self.run_cmd(ZineCommand::SetCoverPaper(next_cover));
         }
-
-        if let Some(mut cov) = self.session.project.print_setup.cover_paper.clone() {
-            let mut cov_changed = false;
-            ui.horizontal(|ui| {
-                ui.label(tr!("Cover ICC:"));
-                let label = cov
-                    .icc_profile_path
-                    .as_ref()
-                    .and_then(|p| p.file_name())
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| tr!("Pick ICC…").to_string());
-                if ui.small_button(label).clicked()
-                    && let Some(p) = rfd::FileDialog::new()
-                        .add_filter("ICC Profile", &["icc", "icm"])
-                        .pick_file()
-                {
-                    cov.icc_profile_path = Some(p);
-                    cov_changed = true;
-                }
-            });
-            if cov_changed {
-                self.run_cmd(ZineCommand::SetCoverPaper(Some(cov)));
+        if let Some(cover) = self.session.project.print_setup.cover_paper.clone() {
+            ui.label(RichText::new(tr!("Cover paper")).strong());
+            if let Some(next) = self.paper_settings_card(ui, &t, "cover_paper", &cover) {
+                self.run_cmd(ZineCommand::SetCoverPaper(Some(next)));
             }
         }
 
@@ -4630,10 +4571,126 @@ impl LumaZineApp {
                     .button(format!("{label} ({})", pass.sheet_sides.len()))
                     .clicked()
                 {
-                    let _ = self.session.execute_print_pass(pass.kind, false);
+                    self.print_status =
+                        Some(match self.session.execute_print_pass(pass.kind, false) {
+                            Ok(jobs) => (format!("{label}: {}", jobs.join(", ")), false),
+                            Err(e) => (format!("{}: {e}", tr!("Print error")), true),
+                        });
                 }
             }
         }
+        if let Some((text, failed)) = &self.print_status {
+            ui.add_space(4.0);
+            let t = self.tokens;
+            ui.label(RichText::new(text).color(if *failed { t.danger } else { t.text_dim }));
+        }
+    }
+
+    /// One paper in a card: the shared printer settings section (paper size from the sheet), ICC
+    /// profile and rendering intent. Returns the changed paper.
+    fn paper_settings_card(
+        &mut self,
+        ui: &mut Ui,
+        t: &Tokens,
+        id_salt: &'static str,
+        paper: &PaperProfile,
+    ) -> Option<PaperProfile> {
+        let mut next = None;
+        let settings = paper.printer_settings();
+        let borderless = self.session.project.geometry.printer_margin_mm <= 0.01;
+        let size = self
+            .session
+            .sheet_page_size(paper)
+            .map_or_else(|| paper.cups_page_size.clone(), |(_, label)| label);
+        let fixed = if borderless {
+            format!("{size} · {}", tr!("borderless"))
+        } else {
+            size
+        };
+        card_frame(t).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.push_id(id_salt, |ui| {
+                let view = PrinterSettingsView {
+                    settings: &settings,
+                    printers: &self.session.printers,
+                    custom_media: &[],
+                    fixed_paper: Some(&fixed),
+                };
+                if let Some(action) = printer_settings_section(ui, t, &view) {
+                    if action == PrinterSettingsAction::RefreshPrinters {
+                        self.session.refresh_printers();
+                    } else {
+                        let mut s = settings.clone();
+                        apply_printer_action(&mut s, action, &self.session.printers);
+                        let mut p = paper.clone();
+                        p.set_printer_settings(&s);
+                        next = Some(p);
+                    }
+                }
+
+                ui.add_space(6.0);
+                let mut p = next.clone().unwrap_or_else(|| paper.clone());
+                let mut changed = false;
+                egui::Grid::new("paper_color")
+                    .num_columns(2)
+                    .spacing([14.0, 10.0])
+                    .min_col_width(130.0)
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(tr!("ICC profile:")).color(t.text_dim));
+                        ui.horizontal(|ui| {
+                            let label = p
+                                .icc_profile_path
+                                .as_ref()
+                                .and_then(|path| path.file_name())
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| tr!("None (Driver)").to_string());
+                            if ui
+                                .button(truncate_label(&label, 28))
+                                .on_hover_text(tr!("Choose ICC profile…"))
+                                .clicked()
+                                && let Some(path) = rfd::FileDialog::new()
+                                    .add_filter("ICC Profile", &["icc", "icm"])
+                                    .pick_file()
+                            {
+                                p.icc_profile_path = Some(path);
+                                changed = true;
+                            }
+                            if p.icc_profile_path.is_some()
+                                && ui
+                                    .small_button("✕")
+                                    .on_hover_text(tr!("No ICC profile: the driver manages colour"))
+                                    .clicked()
+                            {
+                                p.icc_profile_path = None;
+                                changed = true;
+                            }
+                        });
+                        ui.end_row();
+                        ui.label(RichText::new(tr!("Rendering intent:")).color(t.text_dim));
+                        ui.add_enabled_ui(p.icc_profile_path.is_some(), |ui| {
+                            egui::ComboBox::from_id_salt("rendering_intent")
+                                .selected_text(intent_label(p.rendering_intent))
+                                .width(205.0)
+                                .show_ui(ui, |ui| {
+                                    for intent in RenderingIntent::ALL {
+                                        changed |= ui
+                                            .selectable_value(
+                                                &mut p.rendering_intent,
+                                                intent,
+                                                intent_label(intent),
+                                            )
+                                            .changed();
+                                    }
+                                });
+                        });
+                        ui.end_row();
+                    });
+                if changed {
+                    next = Some(p);
+                }
+            });
+        });
+        next
     }
 
     fn ui_section_export_and_pdf(&mut self, ui: &mut Ui) {
@@ -4706,6 +4763,8 @@ pub enum DevShotScene {
     Layouts,
     /// The *Layout* tab with the first text style chosen (text styles section).
     Styles,
+    /// The *Output* tab (printer settings per paper).
+    Output,
 }
 
 struct DevShot {
@@ -4774,6 +4833,7 @@ impl LumaZineApp {
                         self.settings_tab = SettingsTab::Layout;
                     }
                 }
+                DevShotScene::Output => self.settings_tab = SettingsTab::Output,
                 DevShotScene::Styles => {
                     self.settings_tab = SettingsTab::Layout;
                     if self.selected_text_style.is_none() {
@@ -5360,6 +5420,70 @@ fn style_list_row(
         if selected { ink } else { t.text_dim },
     );
     resp
+}
+
+/// Applies a change of the printer settings section to `settings` like LumaPrint (driver
+/// defaults of a new queue, media with its paper feed, media constraints), without LumaPrint's
+/// colour management and custom media.
+fn apply_printer_action(
+    settings: &mut PrinterSettings,
+    action: PrinterSettingsAction,
+    printers: &[lumaprint_cups::SystemPrinter],
+) {
+    let printer = |queue: &str| printers.iter().find(|p| p.queue_name == queue);
+    match action {
+        PrinterSettingsAction::SelectQueue(queue) => {
+            if let Some(sp) = printer(&queue) {
+                let caps = &sp.capabilities;
+                settings.select_queue(
+                    queue,
+                    caps.default_page_size(),
+                    caps.default_media_type(),
+                    caps.default_input_slot(),
+                    caps.default_resolution(),
+                );
+            } else {
+                settings.printer_queue = queue;
+            }
+        }
+        PrinterSettingsAction::SetMediaKey(key) => {
+            if let Some(media) = lumaprint_doc::find_media_type(&key) {
+                settings.set_builtin_media(media);
+            } else {
+                settings.media_key = key;
+            }
+        }
+        PrinterSettingsAction::SetPaperSizeKey(key) => settings.paper_size_key = key,
+        PrinterSettingsAction::SetInputSlotKey(slot) => settings.set_input_slot_key(slot),
+        PrinterSettingsAction::SetPaperSource { source, borderless } => {
+            settings.set_paper_source(source, borderless);
+        }
+        PrinterSettingsAction::SetResolutionKey(res) => settings.resolution_key = res,
+        PrinterSettingsAction::SetPrintQuality(q) => settings.set_print_quality(q),
+        PrinterSettingsAction::SetDetailed(d) => settings.detailed = d,
+        PrinterSettingsAction::RefreshPrinters => {}
+    }
+    let fallback = printer(&settings.printer_queue)
+        .and_then(|sp| {
+            let caps = &sp.capabilities;
+            caps.resolutions
+                .iter()
+                .find(|r| r.code.eq_ignore_ascii_case("Max"))
+                .map(|r| r.code.clone())
+                .or_else(|| Some(caps.default_resolution()))
+        })
+        .unwrap_or_else(|| String::from("Max"));
+    let media = settings.media_key.clone();
+    settings.apply_media_constraints(&media, || fallback);
+}
+
+fn intent_label(intent: RenderingIntent) -> &'static str {
+    match intent {
+        RenderingIntent::Perceptual => tr!("Perceptual"),
+        RenderingIntent::RelativeColorimetric => tr!("Relative colorimetric"),
+        RenderingIntent::Saturation => tr!("Saturation"),
+        RenderingIntent::AbsoluteColorimetric => tr!("Absolute colorimetric"),
+    }
 }
 /// Display name of a built-in layout.
 fn layout_name(template: BuiltinTemplate) -> &'static str {

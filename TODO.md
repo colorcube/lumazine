@@ -4,35 +4,18 @@
 
 LumaZine-Druck ist noch ungetestet. Vor dem ersten Testdruck:
 
-- [ ] **Gemeinsamer Druckweg:** Den CUPS-Versand für ein gerendertes Blatt als gemeinsame Funktion in `lumaprint-cups` anlegen und von beiden Apps nutzen. LumaZine (`execute_print_pass`) fehlen LumaPrints Korrekturen:
-  - randlos: `.Borderless`-Seitenformat aus dem PPD bzw. `scaling=100` statt `ppi` – sonst teilt der CUPS-Filter das Bild auf 2×2 Seiten auf
-  - Erreichbarkeitsprüfung des Druckers vor dem Versand
-  - optionales Dithering beim Spoolen (`to_rgb8_dithered_vec`)
-  - ICC-Profil vor dem Druck sicher laden
-- [ ] **Druckereinstellungen:** LumaZine hat keine Oberfläche für Medium, Papierzufuhr, Qualität und erweiterte Einstellungen (nur feste Werte im `PaperProfile`). LumaPrints Abschnitt *1. Druckereinstellungen* (`settings_panel/printer.rs`, Auswahl aus dem PPD, Abhängigkeiten Medium ↔ Qualität) als Kit-Baustein nutzen – je einmal für Umschlag- und Innenpapier. Setzt das Druckermodell aus `lumaprint-doc` voraus.
+- [x] **Gemeinsamer Druckweg:** LumaZine nutzt LumaPrints Korrekturen.
+  - randlos: `set_sheet_raster_options` in `lumaprint-cups` (beide Apps): `.Borderless`/`.FB`-Seitenformat aus dem PPD mit `ppi`, sonst `scaling=100` statt `ppi` – kein Aufteilen auf 2×2 Seiten mehr. `ppi` ist jetzt die tatsächliche Render-Auflösung (vorher konnte sie bei < 150 dpi abweichen).
+  - Erreichbarkeitsprüfung: steckt in `submit_cups_job`; LumaZine prüft jetzt zusätzlich vor dem Rendern, damit ein nicht erreichbarer Drucker sofort gemeldet wird.
+  - Dithering beim Spoolen: in LumaPrint abgeschaltet (`SPOOL_DITHERING_OPTION = false`) – entfällt.
+  - ICC-Profil: LumaZine lädt den Profilpfad des Papiers vor dem Rendern und meldet Fehler; ohne Profil steuert der Treiber die Farbe – entspricht LumaPrint.
+- [x] **Druckereinstellungen:** Reiter „Ausgabe“ zeigt pro Papier (Innen, optional Umschlag) LumaPrints Abschnitt *Druckereinstellungen* als Kit-Baustein (`printer_settings_section`): Drucker, Medium, Zufuhr, Qualität, Detaillierte Einstellungen, Auswahl aus dem PPD, Medium ↔ Qualität gekoppelt (gemeinsame `PrinterSettings`-Methoden). Das Papierformat ergibt sich aus dem Druckbogen (passendes PPD-Format, randlos aus „Drucker-Rand 0“) und ist nicht wählbar. Papiere ohne bekannten Drucker übernehmen den Standarddrucker. ICC-Profil und Rendering-Intent je Papier in derselben Karte. Ergebnis bzw. Fehler eines Druckdurchgangs steht unter den Druckknöpfen.
+  - [ ] Noch offen: eigene Medien (Custom Media, ★) wie in LumaPrint; bisher leere Liste.
+  - [ ] `status_message` wird in LumaZine nirgends angezeigt (Fehler bei Speichern, Export, Import bleiben unsichtbar).
+- [ ] Randlos-Branch `fix/gutenprint-borderless` in LumaPrint (Ordo #446, GitHub #7): beim Rebase gehört seine Änderung von `scaling=100` auf `print-scaling=fill` in `set_sheet_raster_options` (gilt dann für beide Apps); das neue Feld `CupsSpoolRequest::borderless_option_key` muss LumaZines `build_cups_request` mit der PPD-Option des Druckers füllen.
 - [ ] **Testdruck** aus LumaZine (Duplex-Kalibrierung, Umschlag + Innenbögen).
 - [ ] Export: LumaZine exportiert PNG, LumaPrint hat einen eigenen Export-Tab – nur angleichen, wenn LumaZine mehr braucht.
 
-## Ansicht Zoom
-
-LumaZine hat oben rechts einen Knopf.
-LumaPrint hat gar keine Anzeige für Zoom.
-
-Da wir physische Seiten Darstellen könnten wir diese auch in Originalgröße anzeigen, sodass ein A5 Blatt auf dem Monitor tatsächlich genause so groß ist wie ein A5 Blatt.
-
-Aus meiner Sicht wären das 100%.
-Man könnte andere Zoomstufen anbieten und natürlioch das bisherige Zoomen per Mausrad.
-Zusätzlich bietet man "Einpassen" o.ä. an. Die Seiten werden dann ins aktuelle Fenster passend gezoomt. Das sollte der Standard sein.
-
-Zoomauswahl sollte in der Werkzeugleiste sein (vor Softproof)
-
-**Umgesetzt (beide Apps, gemeinsam im Kit `lumaprint_ui_kit::zoom`):** Zoom-Feld vor dem Softproof mit *Einpassen* (Standard) und 25–600 % der echten Größe; `Strg+Mausrad` zoomt um den Mauszeiger, `Strg++`/`Strg+-` Stufen, `Strg+0` Einpassen; ein Bogen größer als das Fenster lässt sich mit Mausrad / mittlerer Maustaste verschieben. Bildschirmgröße aus der EDID (`/sys/class/drm`, mm aus dem Detailed Timing Descriptor), Zuordnung über die Auflösung (mehrdeutig → Mittelwert, „ungefähr“). Manuelle Kalibrierung unter *Einstellungen → Bildschirm kalibrieren…* (Lineal, 100-mm-Balken) hat Vorrang und wird gespeichert. LumaZine rendert die Vorschau je nach Zoom mit 150–400 dpi.
-
-## Bildpositionierung
-
-Wenn Bilder einen Rahmen nicht ausfüllen werden sie zentriert dargestellt. Vielleicht Optionen anbieten für Ausrichtung: links/rechts, oben/unten, ...?
-
-Das man Rahmen nur aufs Raster legen kann ist richtig. Wenn ein Bild aber zentriert wird, liegt es damit streng genommen nicht mehr auf dem Raster. Eine Ausrichtung wäre sinnvoll.
 
 ## Textboxen
 
@@ -59,27 +42,18 @@ Formatierungsmöglichkeiten sollten direkt über der Textbox eingeblendet werden
 
 - Schriftliste: Namen in ihrer eigenen Schrift, zuletzt verwendete Schriften oben (in den Benutzereinstellungen gespeichert). „Serif/Sans/Mono (System)“ folgen der Systemvorgabe (`fc-match`).
 
-**Offen:** LumaPrint-Bildunterschriften auf `lumaprint-text` umstellen.
+**Offen:**
 
+- LumaPrint-Bildunterschriften auf `lumaprint-text` umstellen.
+- Zeilenabstand (relativ)
+- Absatzabstand (telativ)
 
 ## Diverses
 
-- [x] Selectboxen in Formatleiste sind nicht gleich hoch. → alle Bedienelemente 22 pt hoch (`bar_spacing` im Kit).
-- [ ] Docks sollten besser formatiert werden. LumaPrint verwendet dafür eine tabellarische Anordnung.
-- [x] Layout > Formatvorlagen funktioniert, sieht aber etwas unordentlich aus. → Liste als Tabelle (volle Zeilenbreite, Name links, Anzahl Textboxen rechts), „Neue Vorlage“ und „Vorlage löschen“ in einer Zeile, Bearbeitung in einer Karte mit beschrifteten Zeilen (Name, Schrift, Schnitt, Größe, Ausrichtung, Farbe).
-- [x] Marken- und Bund-Regel-Selectboxen zeigen den Wert, nicht die Übersetzung des ausgewählten Eintrags.
-- [ ] Sollte Außenrand als minimalen Wert den Drucker-Rand haben? Vorschlag: keine harte Grenze, sondern ein Hinweis, wenn Inhalt in den nicht bedruckbaren Bereich ragt.
-- [x] Anwenden von Seitenlayouts (Rahmen-Vorgaben) ist unabhängig vom Raster und soll ein eigener Abschnitt im Dock sein. Außerdem ist die Nutzung etwas unklar und sollte überdacht werden. → Abschnitt „Seitenlayouts“: Vorschaubilder im Seitenformat des Projekts (Name im Tooltip), Klick wendet auf die aktive Seite an; aktive Seite per Klick auf die Bogenhälfte, markiert durch einen Balken unter der Seite; Doppelseiten-Layouts als eigene Gruppe, nur wo die Bund-Regel sie erlaubt; das zuletzt angewendete Layout jeder Seite ist hervorgehoben. Beim Wechsel wandern Fotos und Texte (mit Format) in die neuen Rahmen; übrige Fotos zurück in den Pool, übrige Texte bleiben stehen.
-- [ ] Später: eigene Seite als Layout speichern.
-- [x] Menü Bearbeiten → Alle Bilder: Einpassen, Ausfüllen, Aus den Rahmen entfernen (je ein Rückgängig-Schritt; Zoom und Position werden zurückgesetzt, Drehen/Spiegeln bleiben; entfernte Fotos bleiben im Pool).
-- [x] Bogenliste: Fotos per Ziehen zwischen den Vorschaubildern tauschen (auch mit leeren Rahmen); Fotos aus dem Pool landen im getroffenen Rahmen; der Zielrahmen wird beim Ziehen markiert.
-- [x] Die grüne Box um das Mittelblatt-Thumbnail ist zuviel. Es gibt dort schon einen Stern.
-- [x] Wenn das Raster an ist (Blöcke oder Linien), dann sind die Rahmenlinien kaum zu sehen. → feste Farben auf dem Bogen: Raster hellgrau, Rahmen kräftiges Schiefergrau (1,4 pt).
-- [x] Icon für Übernehmen der Einstellungen in Formatvorlage ist unklar. → „Vorlage aus diesem Text aktualisieren“ / „Text auf Vorlage zurücksetzen“ als Einträge in der Vorlagen-Auswahl.
+- Maus-Spinner wenn Daten geladen werden
+- letzte Dokumente merken
 
-## Theme, Farben und aktiv Status
+## Später
 
-- [x] Darstellung der aktiven Optionen wie „Rahmen anzeigen“ oder „Raster anzeigen“ sollte so aussehen wie die anderen aktiven Optionen wie „Doppelseite“. Die ausgegrauten Icons sind verwirrend und wirken wie Optionen, die nicht verfügbar sind. → ein Stil für alle Ein/Aus-Zustände (`Tokens::toggle_colors`): an = Akzentfarbe gefüllt, aus = normale Textfarbe, nur Nicht-Verfügbares blass.
-- [x] „Anpassen“-Button in der Formatierungsleiste ist schwarz mit KDE-Theme. Bildaktionsicons sind schwarz mit KDE-Theme. → Ursache: fester dunkler Hintergrund (Bogenumgebung `#27292D` in LumaZine, schwarz-transparente Aktionsleiste) mit Theme-Textfarbe; jetzt Theme-Farben (`canvas`, `chrome`).
-- [x] Die ausgegraute Darstellung in der Bildaktionsleiste kann entfallen. Der aktuell aktive Modus wird unterstrichen. Das reicht. → ohne Bild bleibt die Leiste leer (beide Apps).
-- [x] Die Nutzung von Theme-Farben scheint ziemlich durcheinander. → feste Farben in den Bedienelementen durch Theme-Farben ersetzt, Akzentfarbe einheitlich verwendet (Pro Mittelgrau behält den grauen Akzent); Symbole der Bildaktionsleiste immer in Textfarbe, aktiv = Unterstreichung in Akzentfarbe, Hover = Hintergrund. Aktionsleiste etwas höher (46 pt) mit Trennlinie, gleich hoch bei Bild, Text und leerem Rahmen; alle Elemente gleich hoch (aus der Oberflächenschrift abgeleitet) und vertikal zentriert; „Anpassen“ als ⤢-Knopf, vertikale Ausrichtung als ein Knopf mit Auswahl, damit die Formatleiste über den Bogen passt. Fest bleiben nur Markierungen auf dem Bogen (Auswahl, Anfasser, Raster, Rahmen), damit sie über Papier und Fotos sichtbar sind.
+Die Dokumente scheinen nur Bildpfade zu speichern (gut). Wenn die Bilder verschoben werden, wäre es gut entweder die Pfad und Dateinamen im Rahmen anzuzeigen und/oder eine Funktion anzubieten das die Bilder gefunden werden.
+

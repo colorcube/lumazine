@@ -284,6 +284,42 @@ pub struct PaperProfile {
     pub abw: Option<AbwSettings>,
     /// Optional drying time per pass (`0..=255` s) for heavy fine-art papers.
     pub drying_time: Option<u8>,
+    /// Detailed printer settings (overcoat, gloss smoothing, bottom edge, panel override).
+    #[serde(default)]
+    pub detailed: lumaprint_doc::DetailedPrinterSettings,
+}
+
+impl PaperProfile {
+    /// The paper's printer settings in LumaPrint's model, for the shared printer settings
+    /// section (`lumaprint_ui_kit::printer_settings_section`).
+    #[must_use]
+    pub fn printer_settings(&self) -> lumaprint_doc::PrinterSettings {
+        let mut settings = lumaprint_doc::PrinterSettings {
+            printer_queue: self.queue_name.clone(),
+            media_key: self.media_type.clone(),
+            paper_size_key: self.cups_page_size.clone(),
+            resolution_key: self.resolution.clone(),
+            detailed: self.detailed,
+            ..lumaprint_doc::PrinterSettings::default()
+        };
+        settings.set_input_slot_key(self.input_slot.clone());
+        if let Some(quality) =
+            lumaprint_doc::PrintQuality::from_cups_resolution_code(&self.resolution)
+        {
+            settings.quality = quality;
+        }
+        settings
+    }
+
+    /// Takes over the printer settings (queue, media, slot, quality, detailed settings).
+    pub fn set_printer_settings(&mut self, settings: &lumaprint_doc::PrinterSettings) {
+        self.queue_name.clone_from(&settings.printer_queue);
+        self.media_type.clone_from(&settings.media_key);
+        self.cups_page_size.clone_from(&settings.paper_size_key);
+        self.input_slot.clone_from(&settings.input_slot_key);
+        self.resolution.clone_from(&settings.resolution_key);
+        self.detailed = settings.detailed;
+    }
 }
 
 impl Default for PaperProfile {
@@ -303,6 +339,7 @@ impl Default for PaperProfile {
             black_point_compensation: true,
             abw: None,
             drying_time: None,
+            detailed: lumaprint_doc::DetailedPrinterSettings::default(),
         }
     }
 }
