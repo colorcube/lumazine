@@ -118,6 +118,11 @@ pub enum ZineCommand {
         b_spread: usize,
         b_slot: SlotId,
     },
+    /// All placed photos of the zine: fit or fill their frame (zoom and position reset; rotation
+    /// and mirroring stay).
+    SetAllPhotosFit(ImageFit),
+    /// Takes all photos out of their frames (they stay in the pool, the frames stay empty).
+    RemoveAllPhotosFromFrames,
     UpdateSlotCrop {
         spread_index: usize,
         slot_id: SlotId,
@@ -734,6 +739,24 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
                 sb.asset_id = asset_a;
             }
         }
+        ZineCommand::SetAllPhotosFit(fit) => {
+            for slot in project
+                .spreads
+                .iter_mut()
+                .flat_map(|s| &mut s.image_slots)
+                .filter(|s| s.asset_id.is_some())
+            {
+                slot.fit = fit;
+                slot.pan_x = 0.0;
+                slot.pan_y = 0.0;
+                slot.zoom = 1.0;
+            }
+        }
+        ZineCommand::RemoveAllPhotosFromFrames => {
+            for slot in project.spreads.iter_mut().flat_map(|s| &mut s.image_slots) {
+                slot.asset_id = None;
+            }
+        }
         ZineCommand::UpdateSlotCrop {
             spread_index,
             slot_id,
@@ -1292,5 +1315,57 @@ mod tests {
         assert!(cover_args.contains("UserMediaID=1"));
         assert!(inner_args.contains("UserMediaID=2"));
         assert!(inner_args.contains("MediaType=VelvetFineArt"));
+    }
+
+    #[test]
+    fn all_photos_fit_fill_and_remove_in_one_step() {
+        let proj = ZineProject::new("All", ZineGeometry::default(), 8).expect("valid");
+        let mut session = ZineSession::new(proj);
+        for spread_index in 1..3 {
+            session
+                .execute(ZineCommand::ApplyPageTemplate {
+                    spread_index,
+                    side: PageSide::Left,
+                    template: BuiltinTemplate::TwoUpVertical,
+                })
+                .expect("layout");
+        }
+        let mut placed = Vec::new();
+        for (si, spread) in session.project.spreads.iter_mut().enumerate() {
+            for slot in &mut spread.image_slots {
+                slot.asset_id = Some(lumazine_doc::AssetId(7));
+                slot.zoom = 2.0;
+                slot.rotation_quarter_turns = 1;
+                placed.push((si, slot.id));
+            }
+        }
+        assert!(placed.len() >= 2, "default template has frames");
+        session
+            .execute(ZineCommand::SetAllPhotosFit(ImageFit::Fill))
+            .expect("fill");
+        let slots = || session.project.spreads.iter().flat_map(|s| &s.image_slots);
+        assert!(slots().all(|s| s.fit == ImageFit::Fill
+            && (s.zoom - 1.0).abs() < f32::EPSILON
+            && s.rotation_quarter_turns == 1));
+        session
+            .execute(ZineCommand::RemoveAllPhotosFromFrames)
+            .expect("remove");
+        assert!(
+            session
+                .project
+                .spreads
+                .iter()
+                .flat_map(|s| &s.image_slots)
+                .all(|s| s.asset_id.is_none())
+        );
+        session.undo();
+        assert!(
+            session
+                .project
+                .spreads
+                .iter()
+                .flat_map(|s| &s.image_slots)
+                .all(|s| s.asset_id.is_some())
+        );
     }
 }

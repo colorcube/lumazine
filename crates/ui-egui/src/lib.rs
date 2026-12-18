@@ -40,11 +40,11 @@ use lumaprint_ui_kit::{
     card_frame, dock_section, draw_dashed_line, draw_dashed_rect, draw_frame_guide,
     draw_resize_handles, draw_selection_frame, draw_sheet_rulers, fmt_mm, frame_align_controls,
     frame_align_menu, hit_test_resize_handles, image_action_strip, image_action_strip_frame,
-    image_pool, image_section_controls, left_dock, page_card_size, paint_add_card, paint_page_card,
-    paint_text_cursor, right_dock_header, rulers_toggle, screen_calibration_window,
-    slot_guides_toggle, softproof_menu_entries, softproof_toolbar, sync_wayland_display_space,
-    text_box_keyboard, text_box_pointer, text_format_bar, text_format_grid_rows, undo_redo_button,
-    zoom_combo, zoom_menu_entries,
+    image_pool, image_section_controls, left_dock, page_card_size, page_card_thumb_rect,
+    paint_add_card, paint_page_card, paint_text_cursor, right_dock_header, rulers_toggle,
+    screen_calibration_window, slot_guides_toggle, softproof_menu_entries, softproof_toolbar,
+    sync_wayland_display_space, text_box_keyboard, text_box_pointer, text_format_bar,
+    text_format_grid_rows, undo_redo_button, zoom_combo, zoom_menu_entries,
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
@@ -306,6 +306,9 @@ pub struct LumaZineApp {
     prev_pool_rect: Rect,
     last_canvas_slot_rects: Vec<(SlotId, Rect)>,
     last_page_card_rects: Vec<(usize, Rect)>,
+    /// Image frames on the sheet list thumbnails (spread, frame, screen rect, photo), for drag and
+    /// drop between them.
+    last_card_slot_rects: Vec<(usize, SlotId, Rect, Option<AssetId>)>,
 
     // Cached preview textures
     preview_texture: Option<TextureHandle>,
@@ -425,6 +428,7 @@ impl LumaZineApp {
             prev_pool_rect: Rect::NOTHING,
             last_canvas_slot_rects: Vec::new(),
             last_page_card_rects: Vec::new(),
+            last_card_slot_rects: Vec::new(),
             preview_texture: None,
             preview_dirty: true,
             thumb_textures: HashMap::new(),
@@ -941,6 +945,7 @@ impl LumaZineApp {
 
         self.last_canvas_slot_rects.clear();
         self.last_page_card_rects.clear();
+        self.last_card_slot_rects.clear();
 
         self.draw_top_menu_and_toolbar(ctx);
 
@@ -1030,71 +1035,107 @@ impl LumaZineApp {
             self.active_drag = None;
             self.last_drag_pos = None;
 
-            let Some(pos) = drop_pos else {
-                return;
-            };
+            if let Some(pos) = drop_pos {
+                self.drop_drag(payload, pos);
+            }
+        }
+    }
 
-            // 1. Dropped onto an image slot on the active canvas?
-            if let Some(&(target_slot, _)) = self
-                .last_canvas_slot_rects
-                .iter()
-                .find(|(_, r)| r.contains(pos))
-            {
-                match payload {
-                    DragPayload::PoolImage(asset_id) => {
-                        self.run_cmd(ZineCommand::AssignPhoto {
-                            spread_index: self.active_spread,
-                            slot_id: target_slot,
-                            asset_id: Some(asset_id),
+    /// Completes a drag of `payload` released at `pos`: onto a frame on the canvas or on a sheet
+    /// list thumbnail (place / swap), onto a sheet card (place), or a placed photo onto the pool
+    /// (remove from its frame).
+    fn drop_drag(&mut self, payload: DragPayload, pos: Pos2) {
+        // 1. Dropped onto an image slot on the active canvas?
+        if let Some(&(target_slot, _)) = self
+            .last_canvas_slot_rects
+            .iter()
+            .find(|(_, r)| r.contains(pos))
+        {
+            match payload {
+                DragPayload::PoolImage(asset_id) => {
+                    self.run_cmd(ZineCommand::AssignPhoto {
+                        spread_index: self.active_spread,
+                        slot_id: target_slot,
+                        asset_id: Some(asset_id),
+                    });
+                    self.selected_image_slot = Some(target_slot);
+                }
+                DragPayload::DockPanel(_) => {}
+                DragPayload::SlotImage {
+                    spread_index,
+                    slot_id,
+                    ..
+                } => {
+                    if (spread_index, slot_id) != (self.active_spread, target_slot) {
+                        self.run_cmd(ZineCommand::SwapSlotPhotos {
+                            a_spread: spread_index,
+                            a_slot: slot_id,
+                            b_spread: self.active_spread,
+                            b_slot: target_slot,
                         });
                         self.selected_image_slot = Some(target_slot);
                     }
-                    DragPayload::DockPanel(_) => {}
-                    DragPayload::SlotImage {
-                        spread_index,
-                        slot_id,
-                        ..
-                    } => {
-                        if (spread_index, slot_id) != (self.active_spread, target_slot) {
-                            self.run_cmd(ZineCommand::SwapSlotPhotos {
-                                a_spread: spread_index,
-                                a_slot: slot_id,
-                                b_spread: self.active_spread,
-                                b_slot: target_slot,
-                            });
-                            self.selected_image_slot = Some(target_slot);
-                        }
-                    }
                 }
-                return;
             }
+            return;
+        }
 
-            // 2. Dropped onto a spread card in the Seitenliste?
-            if let Some(&(target_spread, _)) = self
-                .last_page_card_rects
-                .iter()
-                .find(|(_, r)| r.contains(pos))
-            {
-                if let DragPayload::PoolImage(asset_id) = payload {
-                    self.place_pool_asset_on_spread(target_spread, asset_id);
+        // 2. Dropped onto a frame of a sheet list thumbnail: place or swap.
+        if let Some(&(target_spread, target_slot, _, _)) = self
+            .last_card_slot_rects
+            .iter()
+            .find(|(_, _, r, _)| r.contains(pos))
+        {
+            match payload {
+                DragPayload::PoolImage(asset_id) => {
+                    self.run_cmd(ZineCommand::AssignPhoto {
+                        spread_index: target_spread,
+                        slot_id: target_slot,
+                        asset_id: Some(asset_id),
+                    });
                 }
-                return;
-            }
-
-            // 3. Dropped a placed slot image back over the Bilderpool -> remove from slot
-            if let DragPayload::SlotImage {
-                spread_index,
-                slot_id,
-                ..
-            } = payload
-                && self.last_pool_rect.contains(pos)
-            {
-                self.run_cmd(ZineCommand::AssignPhoto {
+                DragPayload::SlotImage {
                     spread_index,
                     slot_id,
-                    asset_id: None,
-                });
+                    ..
+                } if (spread_index, slot_id) != (target_spread, target_slot) => {
+                    self.run_cmd(ZineCommand::SwapSlotPhotos {
+                        a_spread: spread_index,
+                        a_slot: slot_id,
+                        b_spread: target_spread,
+                        b_slot: target_slot,
+                    });
+                }
+                _ => {}
             }
+            return;
+        }
+
+        // 3. Dropped onto a spread card in the Seitenliste?
+        if let Some(&(target_spread, _)) = self
+            .last_page_card_rects
+            .iter()
+            .find(|(_, r)| r.contains(pos))
+        {
+            if let DragPayload::PoolImage(asset_id) = payload {
+                self.place_pool_asset_on_spread(target_spread, asset_id);
+            }
+            return;
+        }
+
+        // 4. Dropped a placed slot image back over the Bilderpool -> remove from slot
+        if let DragPayload::SlotImage {
+            spread_index,
+            slot_id,
+            ..
+        } = payload
+            && self.last_pool_rect.contains(pos)
+        {
+            self.run_cmd(ZineCommand::AssignPhoto {
+                spread_index,
+                slot_id,
+                asset_id: None,
+            });
         }
     }
 
@@ -1591,6 +1632,37 @@ impl LumaZineApp {
                             self.run_cmd(ZineCommand::RemovePages4);
                             ui.close_menu();
                         }
+                        ui.separator();
+                        let any_placed = self
+                            .session
+                            .project
+                            .spreads
+                            .iter()
+                            .flat_map(|s| &s.image_slots)
+                            .any(|s| s.asset_id.is_some());
+                        ui.add_enabled_ui(any_placed, |ui| {
+                            ui.menu_button(tr!("All images"), |ui| {
+                                if ui.button(tr!("Fit into frame")).clicked() {
+                                    self.run_cmd(ZineCommand::SetAllPhotosFit(ImageFit::Fit));
+                                    ui.close_menu();
+                                }
+                                if ui.button(tr!("Fill frame")).clicked() {
+                                    self.run_cmd(ZineCommand::SetAllPhotosFit(ImageFit::Fill));
+                                    ui.close_menu();
+                                }
+                                if ui
+                                    .button(tr!("Remove from frames"))
+                                    .on_hover_text(tr!(
+                                        "The photos stay in the pool, the frames stay empty."
+                                    ))
+                                    .clicked()
+                                {
+                                    self.run_cmd(ZineCommand::RemoveAllPhotosFromFrames);
+                                    self.selected_image_slot = None;
+                                    ui.close_menu();
+                                }
+                            });
+                        });
                     });
 
                     ui.menu_button(tr!("Settings"), |ui| {
@@ -2084,8 +2156,49 @@ impl LumaZineApp {
                 for idx in 0..spread_count {
                     let is_active =
                         this.active_spread == idx && this.canvas_mode == CanvasMode::SpreadEditor;
-                    let (card_rect, card_resp) = ui.allocate_exact_size(card_size, Sense::click());
+                    let (card_rect, card_resp) =
+                        ui.allocate_exact_size(card_size, Sense::click_and_drag());
                     this.last_page_card_rects.push((idx, card_rect));
+                    // Image frames on the thumbnail: drag a photo onto another one to swap.
+                    let thumb_size = this.spread_thumb_textures.get(&idx).map(|t| t.size_vec2());
+                    let first_slot = this.last_card_slot_rects.len();
+                    if let (Some(size), Some(solved)) =
+                        (thumb_size, solve_spread_layout(&this.session.project, idx))
+                    {
+                        let thumb = page_card_thumb_rect(card_rect, size);
+                        let sx = thumb.width() / solved.spread_width_mm.max(1.0) as f32;
+                        let sy = thumb.height() / solved.spread_height_mm.max(1.0) as f32;
+                        let spread = &this.session.project.spreads[idx];
+                        for sr in &solved.image_rects {
+                            let r = Rect::from_min_size(
+                                thumb.min
+                                    + Vec2::new(
+                                        sr.rect_mm.x_mm as f32 * sx,
+                                        sr.rect_mm.y_mm as f32 * sy,
+                                    ),
+                                Vec2::new(
+                                    sr.rect_mm.width_mm as f32 * sx,
+                                    sr.rect_mm.height_mm as f32 * sy,
+                                ),
+                            )
+                            .intersect(thumb);
+                            let asset = spread.find_image_slot(sr.slot_id).and_then(|s| s.asset_id);
+                            this.last_card_slot_rects.push((idx, sr.slot_id, r, asset));
+                        }
+                    }
+                    if card_resp.drag_started()
+                        && let Some(pos) = ui.input(|i| i.pointer.press_origin())
+                        && let Some(&(spread_index, slot_id, _, Some(asset_id))) = this
+                            .last_card_slot_rects[first_slot..]
+                            .iter()
+                            .find(|(_, _, r, _)| r.contains(pos))
+                    {
+                        this.active_drag = Some(DragPayload::SlotImage {
+                            spread_index,
+                            slot_id,
+                            asset_id,
+                        });
+                    }
 
                     let spread = &this.session.project.spreads[idx];
                     let filled = spread
@@ -2132,8 +2245,25 @@ impl LumaZineApp {
                         },
                     );
 
-                    // Drag hover highlight when dragging a pool photo over a spread card
-                    if matches!(this.active_drag, Some(DragPayload::PoolImage(_)))
+                    // A photo dragged over a frame of the thumbnail: that frame is the target.
+                    let photo_drag = matches!(
+                        this.active_drag,
+                        Some(DragPayload::PoolImage(_) | DragPayload::SlotImage { .. })
+                    );
+                    let over_slot = this.last_drag_pos.filter(|_| photo_drag).and_then(|pos| {
+                        this.last_card_slot_rects[first_slot..]
+                            .iter()
+                            .find(|(_, _, r, _)| r.contains(pos))
+                            .map(|(_, _, r, _)| *r)
+                    });
+                    if let Some(r) = over_slot {
+                        p.rect_stroke(
+                            r,
+                            CornerRadius::ZERO,
+                            Stroke::new(2.0_f32, t.accent),
+                            StrokeKind::Inside,
+                        );
+                    } else if matches!(this.active_drag, Some(DragPayload::PoolImage(_)))
                         && this
                             .last_drag_pos
                             .is_some_and(|pos| card_rect.contains(pos))
@@ -5458,6 +5588,55 @@ mod tests {
             (ctx.zoom_factor() - 1.0).abs() < 1e-4,
             "GUI zoom must stay 1.0"
         );
+    }
+
+    #[test]
+    fn photos_swap_between_sheet_list_thumbnails() {
+        let mut app = LumaZineApp::new();
+        let ctx = Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1520.0, 960.0))),
+            ..Default::default()
+        };
+        let _ = ctx.run(input.clone(), |ctx| app.render_ui(ctx));
+        let _ = ctx.run(input, |ctx| app.render_ui(ctx));
+        let rects = app.last_card_slot_rects.clone();
+        let (a_spread, a_slot, _, _) = *rects
+            .iter()
+            .find(|(s, ..)| *s == 0)
+            .expect("cover thumbnail has a frame");
+        let &(b_spread, b_slot, b_rect, _) = rects
+            .iter()
+            .find(|(s, ..)| *s == 1)
+            .expect("spread 1 thumbnail has a frame");
+        let set = |app: &mut LumaZineApp, spread: usize, slot, asset| {
+            app.session.project.spreads[spread]
+                .find_image_slot_mut(slot)
+                .expect("slot")
+                .asset_id = Some(AssetId(asset));
+        };
+        set(&mut app, a_spread, a_slot, 1);
+        set(&mut app, b_spread, b_slot, 2);
+
+        app.drop_drag(
+            DragPayload::SlotImage {
+                spread_index: a_spread,
+                slot_id: a_slot,
+                asset_id: AssetId(1),
+            },
+            b_rect.center(),
+        );
+        let asset = |app: &LumaZineApp, spread: usize, slot| {
+            app.session.project.spreads[spread]
+                .find_image_slot(slot)
+                .and_then(|s| s.asset_id)
+        };
+        assert_eq!(asset(&app, a_spread, a_slot), Some(AssetId(2)));
+        assert_eq!(asset(&app, b_spread, b_slot), Some(AssetId(1)));
+
+        // A pool photo dropped on a thumbnail frame goes into exactly that frame.
+        app.drop_drag(DragPayload::PoolImage(AssetId(3)), b_rect.center());
+        assert_eq!(asset(&app, b_spread, b_slot), Some(AssetId(3)));
     }
 
     #[test]
