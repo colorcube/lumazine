@@ -43,8 +43,8 @@ use lumaprint_ui_kit::{
     image_pool, image_section_controls, left_dock, page_card_size, paint_add_card, paint_page_card,
     paint_text_cursor, right_dock_header, rulers_toggle, screen_calibration_window,
     slot_guides_toggle, softproof_menu_entries, softproof_toolbar, sync_wayland_display_space,
-    text_box_keyboard, text_box_pointer, text_format_bar, undo_redo_button, zoom_combo,
-    zoom_menu_entries,
+    text_box_keyboard, text_box_pointer, text_format_bar, text_format_grid_rows, undo_redo_button,
+    zoom_combo, zoom_menu_entries,
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
@@ -3472,33 +3472,50 @@ impl LumaZineApp {
                     .count()
             })
             .collect();
+        // List: one full-width row per style, name left, number of text boxes right.
         for (style, n) in styles.iter().zip(uses) {
             let selected = self.selected_text_style == Some(style.id);
-            let text = format!("{}   ({n})", style_label(style));
-            if ui.selectable_label(selected, text).clicked() {
+            if style_list_row(ui, &t, &style_label(style), n, selected).clicked() {
                 self.select_text_style((!selected).then_some(style.id));
             }
         }
-        if ui.button(tr!("➕ New style")).clicked() {
-            let format = self
-                .selected_text_style
-                .and_then(|id| self.session.project.text_style(id))
-                .or_else(|| styles.first())
-                .map(|s| s.format.clone())
-                .unwrap_or_else(|| TextSlotFormat::for_role(lumazine_doc::TextSlotRole::Caption));
-            self.run_cmd(ZineCommand::AddTextStyle {
-                name: new_style_name(&styles),
-                format,
-                assign_to: None,
-            });
-            self.select_text_style(self.session.project.text_styles.last().map(|s| s.id));
-        }
-
-        let Some(style) = self
+        ui.add_space(4.0);
+        let selected_style = self
             .selected_text_style
             .and_then(|id| styles.iter().find(|s| s.id == id))
-            .cloned()
-        else {
+            .cloned();
+        ui.horizontal(|ui| {
+            if ui.button(tr!("➕ New style")).clicked() {
+                let format = selected_style
+                    .as_ref()
+                    .or_else(|| styles.first())
+                    .map(|s| s.format.clone())
+                    .unwrap_or_else(|| {
+                        TextSlotFormat::for_role(lumazine_doc::TextSlotRole::Caption)
+                    });
+                self.run_cmd(ZineCommand::AddTextStyle {
+                    name: new_style_name(&styles),
+                    format,
+                    assign_to: None,
+                });
+                self.select_text_style(self.session.project.text_styles.last().map(|s| s.id));
+            }
+            let can_delete = selected_style.is_some() && styles.len() > 1;
+            if ui
+                .add_enabled(can_delete, egui::Button::new(tr!("🗑 Delete style")))
+                .on_hover_text(tr!(
+                    "Text boxes with this style keep their look and get Body text."
+                ))
+                .clicked()
+                && let Some(style) = &selected_style
+            {
+                self.run_cmd(ZineCommand::RemoveTextStyle(style.id));
+                self.select_text_style(None);
+            }
+        });
+
+        let Some(style) = selected_style else {
+            ui.add_space(4.0);
             ui.label(
                 RichText::new(tr!(
                     "Choose a style to edit it. Text boxes with the style follow, except where they deviate (+)."
@@ -3508,43 +3525,38 @@ impl LumaZineApp {
             return;
         };
         ui.add_space(6.0);
-        ui.separator();
-        let name = ui.add(
-            egui::TextEdit::singleline(&mut self.text_style_name).hint_text(tr!("Style name")),
-        );
-        let new_name = self.text_style_name.trim().to_string();
-        if name.lost_focus() && !new_name.is_empty() && new_name != style_label(&style) {
-            self.run_cmd(ZineCommand::RenameTextStyle {
-                style: style.id,
-                name: new_name,
-            });
-        }
         let mut format = kit_format(&style.format);
-        let changed = ui
-            .push_id(("text_style_format", style.id), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    text_format_bar(ui, &t, &mut format, None, &mut self.recent_fonts)
-                })
-                .inner
-            })
-            .inner;
+        let mut changed = false;
+        card_frame(&t).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::Grid::new(("text_style_grid", style.id))
+                .num_columns(2)
+                .spacing(Vec2::new(8.0, 6.0))
+                .show(ui, |ui| {
+                    ui.label(tr!("Name:"));
+                    let name = ui.add(
+                        egui::TextEdit::singleline(&mut self.text_style_name)
+                            .hint_text(tr!("Style name"))
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.end_row();
+                    let new_name = self.text_style_name.trim().to_string();
+                    if name.lost_focus() && !new_name.is_empty() && new_name != style_label(&style)
+                    {
+                        self.run_cmd(ZineCommand::RenameTextStyle {
+                            style: style.id,
+                            name: new_name,
+                        });
+                    }
+                    changed = text_format_grid_rows(ui, &t, &mut format, &mut self.recent_fonts);
+                });
+        });
         if changed {
             self.save_recent_fonts();
             self.run_cmd(ZineCommand::UpdateTextStyle {
                 style: style.id,
                 format: doc_format(&format),
             });
-        }
-        let can_delete = styles.len() > 1;
-        if ui
-            .add_enabled(can_delete, egui::Button::new(tr!("🗑 Delete style")))
-            .on_hover_text(tr!(
-                "Text boxes with this style keep their look and get Body text."
-            ))
-            .clicked()
-        {
-            self.run_cmd(ZineCommand::RemoveTextStyle(style.id));
-            self.select_text_style(None);
         }
     }
 
@@ -3892,13 +3904,19 @@ impl LumaZineApp {
         add_body: impl FnOnce(&mut Self, &mut Ui),
     ) {
         let t = self.tokens;
+        // Screenshot of the text styles: the other sections folded, so they are in view.
+        let force_open = self
+            .dev_shot
+            .as_ref()
+            .is_some_and(|s| s.scene == DevShotScene::Styles)
+            .then_some(id_salt == "text_styles");
         dock_section(
             ui,
             &t,
             id_salt,
             title,
             default_open,
-            None,
+            force_open,
             with_separator,
             |ui| add_body(self, ui),
         );
@@ -4556,6 +4574,8 @@ pub enum DevShotScene {
     Image,
     /// Like `Image`, with the settings dock on its *Layout* tab (page layouts).
     Layouts,
+    /// The *Layout* tab with the first text style chosen (text styles section).
+    Styles,
 }
 
 struct DevShot {
@@ -4611,9 +4631,6 @@ impl LumaZineApp {
                 asset_id: Some(asset_id),
             });
         }
-        let Some(shot) = self.dev_shot.as_mut() else {
-            return;
-        };
         if now - start < 0.5 {
             let cover = self.session.project.spreads.first();
             match scene {
@@ -4627,8 +4644,19 @@ impl LumaZineApp {
                         self.settings_tab = SettingsTab::Layout;
                     }
                 }
+                DevShotScene::Styles => {
+                    self.settings_tab = SettingsTab::Layout;
+                    if self.selected_text_style.is_none() {
+                        let first = self.session.project.text_styles.first().map(|s| s.id);
+                        self.select_text_style(first);
+                    }
+                }
             }
-        } else if now - start > 1.2 && !shot.requested {
+        }
+        let Some(shot) = self.dev_shot.as_mut() else {
+            return;
+        };
+        if now - start > 1.2 && !shot.requested {
             shot.requested = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
         }
@@ -5164,6 +5192,45 @@ fn compute_grid_move_candidate(
     GridRect::new(new_c, new_r, orig.col_span, orig.row_span)
 }
 
+/// One row of the text style list: the full width, name left, number of text boxes right.
+fn style_list_row(
+    ui: &mut Ui,
+    t: &Tokens,
+    name: &str,
+    uses: usize,
+    selected: bool,
+) -> egui::Response {
+    let height = ui.spacing().interact_size.y.max(24.0);
+    let (rect, resp) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::click());
+    let resp = resp.on_hover_text(format!("{}: {uses}", tr!("Text boxes with this style")));
+    let hovered = resp.hovered();
+    let (fill, ink) = if selected {
+        (t.accent, t.accent_text)
+    } else if hovered {
+        (t.hover, t.text)
+    } else {
+        (Color32::TRANSPARENT, t.text)
+    };
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::same(t.radius), fill);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    p.text(
+        Pos2::new(rect.left() + 8.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        name,
+        font.clone(),
+        ink,
+    );
+    p.text(
+        Pos2::new(rect.right() - 8.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        uses.to_string(),
+        font,
+        if selected { ink } else { t.text_dim },
+    );
+    resp
+}
 /// Display name of a built-in layout.
 fn layout_name(template: BuiltinTemplate) -> &'static str {
     match template {

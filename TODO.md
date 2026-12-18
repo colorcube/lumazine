@@ -66,7 +66,7 @@ Formatierungsmöglichkeiten sollten direkt über der Textbox eingeblendet werden
 
 - [x] Selectboxen in Formatleiste sind nicht gleich hoch. → alle Bedienelemente 22 pt hoch (`bar_spacing` im Kit).
 - [ ] Docks sollten besser formatiert werden. LumaPrint verwendet dafür eine tabellarische Anordnung.
-- [ ] Layout > Formatvorlagen funktioniert, sieht aber etwas unordentlich aus.
+- [x] Layout > Formatvorlagen funktioniert, sieht aber etwas unordentlich aus. → Liste als Tabelle (volle Zeilenbreite, Name links, Anzahl Textboxen rechts), „Neue Vorlage“ und „Vorlage löschen“ in einer Zeile, Bearbeitung in einer Karte mit beschrifteten Zeilen (Name, Schrift, Schnitt, Größe, Ausrichtung, Farbe).
 - [x] Marken- und Bund-Regel-Selectboxen zeigen den Wert, nicht die Übersetzung des ausgewählten Eintrags.
 - [ ] Sollte Außenrand als minimalen Wert den Drucker-Rand haben? Vorschlag: keine harte Grenze, sondern ein Hinweis, wenn Inhalt in den nicht bedruckbaren Bereich ragt.
 - [x] Anwenden von Seitenlayouts (Rahmen-Vorgaben) ist unabhängig vom Raster und soll ein eigener Abschnitt im Dock sein. Außerdem ist die Nutzung etwas unklar und sollte überdacht werden. → Abschnitt „Seitenlayouts“: Vorschaubilder im Seitenformat des Projekts (Name im Tooltip), Klick wendet auf die aktive Seite an; aktive Seite per Klick auf die Bogenhälfte, markiert durch einen Balken unter der Seite; Doppelseiten-Layouts als eigene Gruppe, nur wo die Bund-Regel sie erlaubt; das zuletzt angewendete Layout jeder Seite ist hervorgehoben. Beim Wechsel wandern Fotos und Texte (mit Format) in die neuen Rahmen; übrige Fotos zurück in den Pool, übrige Texte bleiben stehen.

@@ -105,6 +105,8 @@ pub(crate) static DE: &[(&str, &str)] = &[
         "Vorlage wählen, um sie zu bearbeiten. Textboxen mit dieser Vorlage folgen, außer wo sie abweichen (+).",
     ),
     ("Style name", "Name der Vorlage"),
+    ("Name:", "Name:"),
+    ("Text boxes with this style", "Textboxen mit dieser Vorlage"),
     ("🗑 Delete style", "🗑 Vorlage löschen"),
     (
         "Text boxes with this style keep their look and get Body text.",
