@@ -17,46 +17,17 @@ LumaZine-Druck ist noch ungetestet. Vor dem ersten Testdruck:
 - [ ] Export: LumaZine exportiert PNG, LumaPrint hat einen eigenen Export-Tab – nur angleichen, wenn LumaZine mehr braucht.
 
 
-## Textboxen
-
-Schrift und Textlayout ist wichtig, soll aber so einfach wie möglich sein.
-
-Auswählen von Schriftart und -größe
-Option um Schrift automatisch auf Rahmen vergößern (z.B. für Titel)
-Ausrichtung: links/mitte/rechts, oben/mitte/unten
-
-Text wird ausschließlich im Layout eingeben. Die Eingabe unter "Layout" entfällt.
-
-Es ist noch die Frage ob es einen richtigen Rich Text Editor gibt, oder ob alle Einstellungen für die gesammte Textbox gelten.
-
-Formatierungsmöglichkeiten sollten direkt über der Textbox eingeblendet werden, schlage ich vor.
-
-**Entscheidung:** ein Format pro Textbox (kein Rich Text).
-
-**Umgesetzt:**
-- Stufe 1: gemeinsames Crate `lumaprint-text` (cosmic-text). Bildschirm und Druck setzen den Text identisch (Umbrüche bei jeder Auflösung gleich), Wortumbruch im Rahmen.
-- Stufe 2: Bearbeiten direkt auf dem Bogen. Cursor und Auswahl in der Druckschrift (Maus, Doppelklick = Wort, Tastatur inkl. Wort-/Zeilensprünge, Zwischenablage, IME), Tipp-Folgen als ein Undo-Schritt. Formatleiste in der Aktionsleiste über dem Bogen (Bild aktiv: Bildaktionen, Text aktiv: Formatleiste, sonst leer – gleiche Höhe): Schrift (mit Suche), Schnitt (echte Schnitte der Schrift, auch variable Schriften: Strichstärke Thin … Black, Breite nur bei Schriften mit mehreren, dazu Knöpfe Fett und Kursiv), Größe, „Anpassen“ (an Rahmen), links/mitte/rechts, oben/mitte/unten, Farbe. Die Texteingabe im Layout-Panel ist entfallen.
-- Rahmen anlegen: Ziehen auf freier Fläche (mit oder ohne eingeblendetes Raster) legt einen leeren Rahmen an, der Inhalt bestimmt den Typ – Foto hineinziehen = Bildrahmen, Doppelklick oder Lostippen = Textrahmen. Kontextmenü: leerer Rahmen „Als Textrahmen“, leerer Textrahmen „Als Bildrahmen“, Text bearbeiten / aus- und einblenden, „Rahmen löschen“ (auch bei Bildrahmen). Entf entfernt erst das Foto, dann den leeren Rahmen. Ausgeblendete Texte erscheinen auf dem Bogen blass (werden nicht gedruckt). Der Dock-Abschnitt „Rahmen & Text-Slots“ ist entfallen (Anlegen, Größe/Spanne, Pan, Textliste – alles direkt auf dem Bogen).
-
-- Formatvorlagen (umgesetzt): Vorlagen im Projekt (Name + Format; Start: Fließtext, Titel, Untertitel, Bildunterschrift, Kolophon – ersetzen die heutigen Rollen). Jeder Textrahmen hat eine Vorlage (Auswahl links in der Formatleiste); lokale Änderungen sind Abweichungen pro Eigenschaft („Titel +“), mit „Vorlage aktualisieren“ und „Zurücksetzen“. Pflege im Dock unter Layout → Formatvorlagen (wählen, umbenennen, Format bearbeiten, neu, löschen; Anzahl der Textboxen je Vorlage). Abweichungen werden nicht gespeichert, sondern ergeben sich aus dem Vergleich mit der Vorlage; ändert sich die Vorlage, übernehmen die Boxen den neuen Wert dort, wo sie noch den alten hatten. Alte Projekte bekommen die Standardvorlagen nach Rolle und behalten ihr Aussehen. Neue freie Textrahmen starten als Fließtext.
-
-- Schriftliste: Namen in ihrer eigenen Schrift, zuletzt verwendete Schriften oben (in den Benutzereinstellungen gespeichert). „Serif/Sans/Mono (System)“ folgen der Systemvorgabe (`fc-match`).
-
-**Offen:**
-
-- LumaPrint-Bildunterschriften auf `lumaprint-text` umstellen.
-- [x] Zeilenabstand (relativ) und Absatzabstand (relativ): als Vielfaches der Schriftgröße bzw. in Zeilen, in Formatvorlage und „Aa…“-Panel; Absatzabstand im gemeinsamen Satz von `lumaprint-text` (Bildschirm, Cursor und Druck gleich), Abweichungen pro Box wie die übrigen Eigenschaften.
-- [x] Formatleiste verschlankt: Vorlage, Fett/Kursiv, Größe + Anpassen, links/mitte/rechts, oben/mitte/unten als drei Knöpfe (kein Popup mehr), Farbe, „Aa…“ (alle Einstellungen in Tabellenform, wie die Vorlagen-Karte). Schrift, Schnitt und Breite nur noch in Vorlage und „Aa…“.
-
 ### Bug
 
 - [x] Wenn man einen Text markiert mit der Maus wir gleichzeitig ein Rahmen aufgezogen. → Rahmen werden nur noch außerhalb von Bild- und Textrahmen aufgezogen (vorher zählten nur Bildrahmen).
 
 ## Diverses
 
-- Maus-Spinner wenn Daten geladen werden
-- letzte Dokumente merken
-- Frage bei ungespeichertem Dokument
+- [x] Maus-Spinner wenn Daten geladen werden: Warte-Cursor beim Öffnen, Bilder hinzufügen (Dialog und Drag & Drop), PNG-/Kalibrier-Export und Druckdurchgang (die Arbeit läuft erst, wenn der Cursor sichtbar ist).
+- [x] Datei > Beenden (Ctrl+Q)
+- [x] letzte Dokumente merken: Datei > Zuletzt geöffnet (10 Einträge, nur vorhandene Dateien, „Liste leeren“), in den Benutzereinstellungen gespeichert.
+- [x] Frage bei ungespeichertem Dokument: „Änderungen speichern?“ (Speichern / Nicht speichern / Abbrechen) vor Neu, Öffnen, zuletzt geöffnet, Projekt hineinziehen und Beenden (auch über das Fenster-Schließen). Der Fenstertitel zeigt den Projektnamen und `*` bei Änderungen; Rückgängig bis zum gespeicherten Stand zählt als unverändert.
+- [x] Menüeinträge einheitlich wie in KDE-Apps (LumaPrint und LumaZine, gemeinsam im Kit): links Icon-Spalte (Icon, Häkchen oder Radio – oder leer, Text immer gleich eingerückt), rechtsbündig der Shortcut mit übersetzten Tasten (Strg/Umschalt); auch Untermenüs, Überschriften und Kontextmenüs. „Pool auf Bögen verteilen“ steht unter Bearbeiten.
 
 ## Später
 
