@@ -2805,13 +2805,18 @@ impl LumaZineApp {
                                     }
                         }
 
-                        // Drag on an empty area creates a new frame (snapped to the grid, shown or not)
+                        // Drag on an empty area creates a new frame (snapped to the grid, shown or
+                        // not). Not inside a text frame: there the drag selects text.
                         if !hit_any_slot
                             && resp.drag_started()
                             && self.grid_drag.is_none()
                             && self.active_drag.is_none()
                             && let Some(pos) = drag_origin
-                                && canvas_rect.contains(pos) {
+                                && canvas_rect.contains(pos)
+                                && !solved
+                                    .text_rects
+                                    .iter()
+                                    .any(|tr| mm_to_canvas_rect(tr.rect_mm).contains(pos)) {
                                     let cell = pos_to_cell(pos);
                                     self.grid_drag = Some(GridDragOp::CreateImage {
                                         anchor_cell: cell,
@@ -5836,6 +5841,80 @@ mod tests {
         let _ = ctx.run(frame(2.1, vec![]), |ctx| app.render_ui(ctx));
         assert_eq!(app.editing_text_slot, None);
         assert!(!ctx.wants_keyboard_input());
+    }
+
+    #[test]
+    fn selecting_text_with_the_mouse_does_not_draw_a_new_frame() {
+        let mut app = LumaZineApp::new();
+        let ctx = Context::default();
+        let frame = |time: f64, events: Vec<egui::Event>| egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1520.0, 960.0))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // A text frame where an image frame was: its screen rect is the image frame's.
+        let spread = app.active_spread;
+        app.session.project.spreads[spread].text_slots.clear();
+        app.run_cmd(ZineCommand::AddImageSlot {
+            spread_index: spread,
+            grid: GridRect::new(1, 9, 3, 2),
+        });
+        let id = app.session.project.spreads[spread]
+            .image_slots
+            .last()
+            .map(|s| s.id)
+            .expect("new frame");
+        let _ = ctx.run(frame(0.0, vec![]), |ctx| app.render_ui(ctx));
+        let rect = app
+            .last_canvas_slot_rects
+            .iter()
+            .find(|(sid, _)| *sid == id)
+            .map(|(_, r)| *r)
+            .expect("frame on screen");
+        app.turn_into_text_frame(id, String::from("Some words to select"));
+        let frames_before = app.session.project.spreads[spread].image_slots.len();
+        let _ = ctx.run(frame(0.1, vec![]), |ctx| app.render_ui(ctx));
+
+        // Press inside the text, drag to its right end, release.
+        // Away from the edges (resize handles) and the move grip.
+        let from = rect.lerp_inside(Vec2::new(0.2, 0.6));
+        let to = rect.lerp_inside(Vec2::new(0.8, 0.6));
+        let step = |app: &mut LumaZineApp, time: f64, events: Vec<egui::Event>| {
+            let _ = ctx.run(frame(time, events), |ctx| app.render_ui(ctx));
+        };
+        step(
+            &mut app,
+            0.2,
+            vec![egui::Event::PointerMoved(from), button(from, true)],
+        );
+        for i in 1..=6 {
+            let p = from + (to - from) * (i as f32 / 6.0);
+            step(
+                &mut app,
+                0.2 + f64::from(i) * 0.05,
+                vec![egui::Event::PointerMoved(p)],
+            );
+            assert!(
+                app.grid_drag.is_none(),
+                "no frame is drawn while selecting text: {:?}",
+                app.grid_drag
+            );
+        }
+        step(&mut app, 0.6, vec![button(to, false)]);
+        step(&mut app, 0.7, vec![]);
+        assert_eq!(
+            app.session.project.spreads[spread].image_slots.len(),
+            frames_before,
+            "no new frame"
+        );
+        assert_eq!(app.editing_text_slot, Some(id));
     }
 
     #[test]

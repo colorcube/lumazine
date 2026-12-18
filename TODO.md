@@ -48,6 +48,10 @@ Formatierungsmöglichkeiten sollten direkt über der Textbox eingeblendet werden
 - Zeilenabstand (relativ)
 - Absatzabstand (telativ)
 
+### Bug
+
+- [x] Wenn man einen Text markiert mit der Maus wir gleichzeitig ein Rahmen aufgezogen. → Rahmen werden nur noch außerhalb von Bild- und Textrahmen aufgezogen (vorher zählten nur Bildrahmen).
+
 ## Diverses
 
 - Maus-Spinner wenn Daten geladen werden
@@ -55,5 +59,5 @@ Formatierungsmöglichkeiten sollten direkt über der Textbox eingeblendet werden
 
 ## Später
 
-Die Dokumente scheinen nur Bildpfade zu speichern (gut). Wenn die Bilder verschoben werden, wäre es gut entweder die Pfad und Dateinamen im Rahmen anzuzeigen und/oder eine Funktion anzubieten das die Bilder gefunden werden.
+Die Dokumente scheinen nur Bildpfade zu speichern (gut). Wenn die Bilder verschoben werden, wäre es gut entweder die Pfad- und Dateinamen im Rahmen anzuzeigen und/oder eine Funktion anzubieten welche die Bilder findet.
 
