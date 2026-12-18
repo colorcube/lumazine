@@ -20,4 +20,4 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-Bildschirmfoto zur Kontrolle der Oberfläche (Entwicklung): `lumazine --screenshot text|image|layouts|styles|output datei.ppm [foto]` zeigt den Umschlag mit bearbeiteter Textbox bzw. gewähltem Bildrahmen (mit `foto` darin; `layouts` mit dem Dock-Reiter „Layout“, `styles` mit gewählter Formatvorlage, `output` mit dem Reiter „Ausgabe“), speichert das Fenster als PPM und beendet sich.
+Bildschirmfoto zur Kontrolle der Oberfläche (Entwicklung): `lumazine --screenshot text|textpanel|image|layouts|styles|output datei.ppm [foto]` zeigt den Umschlag mit bearbeiteter Textbox (`textpanel`: mit offenem „Aa…“-Panel) bzw. gewähltem Bildrahmen (mit `foto` darin; `layouts` mit dem Dock-Reiter „Layout“, `styles` mit gewählter Formatvorlage, `output` mit dem Reiter „Ausgabe“), speichert das Fenster als PPM und beendet sich.

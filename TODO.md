@@ -45,8 +45,8 @@ Formatierungsmöglichkeiten sollten direkt über der Textbox eingeblendet werden
 **Offen:**
 
 - LumaPrint-Bildunterschriften auf `lumaprint-text` umstellen.
-- Zeilenabstand (relativ)
-- Absatzabstand (telativ)
+- [x] Zeilenabstand (relativ) und Absatzabstand (relativ): als Vielfaches der Schriftgröße bzw. in Zeilen, in Formatvorlage und „Aa…“-Panel; Absatzabstand im gemeinsamen Satz von `lumaprint-text` (Bildschirm, Cursor und Druck gleich), Abweichungen pro Box wie die übrigen Eigenschaften.
+- [x] Formatleiste verschlankt: Vorlage, Fett/Kursiv, Größe + Anpassen, links/mitte/rechts, oben/mitte/unten als drei Knöpfe (kein Popup mehr), Farbe, „Aa…“ (alle Einstellungen in Tabellenform, wie die Vorlagen-Karte). Schrift, Schnitt und Breite nur noch in Vorlage und „Aa…“.
 
 ### Bug
 
@@ -56,6 +56,7 @@ Formatierungsmöglichkeiten sollten direkt über der Textbox eingeblendet werden
 
 - Maus-Spinner wenn Daten geladen werden
 - letzte Dokumente merken
+- Frage bei ungespeichertem Dokument
 
 ## Später
 

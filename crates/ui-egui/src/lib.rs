@@ -3690,7 +3690,8 @@ impl LumaZineApp {
                             name: new_name,
                         });
                     }
-                    changed = text_format_grid_rows(ui, &t, &mut format, &mut self.recent_fonts);
+                    changed =
+                        text_format_grid_rows(ui, &t, &mut format, None, &mut self.recent_fonts);
                 });
         });
         if changed {
@@ -4762,6 +4763,8 @@ impl LumaZineApp {
 pub enum DevShotScene {
     /// The first text box of the cover is edited (format bar in the action strip).
     Text,
+    /// Like `Text`, with the format bar's *Aa…* panel open.
+    TextPanel,
     /// The first image frame of the cover is selected (image actions).
     Image,
     /// Like `Image`, with the settings dock on its *Layout* tab (page layouts).
@@ -4828,8 +4831,11 @@ impl LumaZineApp {
         if now - start < 0.5 {
             let cover = self.session.project.spreads.first();
             match scene {
-                DevShotScene::Text => {
+                DevShotScene::Text | DevShotScene::TextPanel => {
                     self.editing_text_slot = cover.and_then(|s| s.text_slots.first()).map(|t| t.id);
+                    if scene == DevShotScene::TextPanel {
+                        lumaprint_ui_kit::set_more_format_panel_open(ctx, true);
+                    }
                 }
                 DevShotScene::Image | DevShotScene::Layouts => {
                     self.selected_image_slot =
@@ -4916,6 +4922,11 @@ fn text_box_key(slot: &lumazine_doc::TextSlot, size_mm: (f32, f32)) -> u64 {
     )
         .hash(&mut h);
     (slot.color.r, slot.color.g, slot.color.b).hash(&mut h);
+    (
+        slot.line_spacing.to_bits(),
+        slot.paragraph_spacing.to_bits(),
+    )
+        .hash(&mut h);
     (size_mm.0.to_bits(), size_mm.1.to_bits()).hash(&mut h);
     h.finish()
 }
@@ -5141,6 +5152,8 @@ fn kit_format(f: &TextSlotFormat) -> TextFormat {
         vertical: f.v_align,
         auto_fit: f.auto_fit,
         color: [f.color.r, f.color.g, f.color.b],
+        line_spacing: f.line_spacing,
+        paragraph_spacing: f.paragraph_spacing,
     }
 }
 
@@ -5160,6 +5173,8 @@ fn doc_format(f: &TextFormat) -> TextSlotFormat {
         v_align: f.vertical,
         auto_fit: f.auto_fit,
         color: lumaprint_color::Rgb8::new(f.color[0], f.color[1], f.color[2]),
+        line_spacing: f.line_spacing,
+        paragraph_spacing: f.paragraph_spacing,
     }
 }
 

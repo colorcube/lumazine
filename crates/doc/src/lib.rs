@@ -617,11 +617,21 @@ pub struct TextSlot {
     #[serde(default)]
     pub auto_fit: bool,
     pub color: Rgb8,
+    /// Line distance as a factor of the font size.
+    #[serde(default = "line_spacing_default")]
+    pub line_spacing: f32,
+    /// Extra space between paragraphs, in lines.
+    #[serde(default)]
+    pub paragraph_spacing: f32,
     pub visible: bool,
     /// Format style of the box ([`ZineProject::text_styles`]). The box keeps its own complete
     /// format; where it differs from the style, it deviates (*Title +*).
     #[serde(default)]
     pub style: Option<TextStyleId>,
+}
+
+fn line_spacing_default() -> f32 {
+    1.2
 }
 
 fn text_v_align_default() -> AxisAlign {
@@ -653,6 +663,10 @@ pub struct TextSlotFormat {
     #[serde(default)]
     pub auto_fit: bool,
     pub color: Rgb8,
+    #[serde(default = "line_spacing_default")]
+    pub line_spacing: f32,
+    #[serde(default)]
+    pub paragraph_spacing: f32,
 }
 
 impl TextSlotFormat {
@@ -675,6 +689,8 @@ impl TextSlotFormat {
             v_align: AxisAlign::Start,
             auto_fit: false,
             color: Rgb8::new(30, 30, 30),
+            line_spacing: line_spacing_default(),
+            paragraph_spacing: 0.0,
         }
     }
 
@@ -695,6 +711,12 @@ impl TextSlotFormat {
         field(&mut self.v_align, &old.v_align, &new.v_align);
         field(&mut self.auto_fit, &old.auto_fit, &new.auto_fit);
         field(&mut self.color, &old.color, &new.color);
+        field(&mut self.line_spacing, &old.line_spacing, &new.line_spacing);
+        field(
+            &mut self.paragraph_spacing,
+            &old.paragraph_spacing,
+            &new.paragraph_spacing,
+        );
     }
 }
 
@@ -752,6 +774,8 @@ impl TextSlot {
             v_align: self.v_align,
             auto_fit: self.auto_fit,
             color: self.color,
+            line_spacing: self.line_spacing,
+            paragraph_spacing: self.paragraph_spacing,
         }
     }
 
@@ -765,6 +789,8 @@ impl TextSlot {
         self.v_align = format.v_align;
         self.auto_fit = format.auto_fit;
         self.color = format.color;
+        self.line_spacing = format.line_spacing.clamp(0.5, 5.0);
+        self.paragraph_spacing = format.paragraph_spacing.clamp(0.0, 10.0);
     }
 
     pub fn new(id: SlotId, role: TextSlotRole, grid: GridRect, text: impl Into<String>) -> Self {
@@ -782,6 +808,8 @@ impl TextSlot {
             v_align: AxisAlign::Start,
             auto_fit: false,
             color: Rgb8::new(30, 30, 30),
+            line_spacing: line_spacing_default(),
+            paragraph_spacing: 0.0,
             visible: true,
             style: None,
         };
@@ -1206,6 +1234,36 @@ fn build_spread_skeleton(page_count: usize) -> Vec<Spread> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_formats_from_before_spacing_load_with_normal_spacing_and_styles_pass_it_on() {
+        let mut format = serde_json::to_value(TextSlotFormat::for_role(TextSlotRole::Caption))
+            .expect("serializes");
+        if let Some(map) = format.as_object_mut() {
+            map.remove("line_spacing");
+            map.remove("paragraph_spacing");
+        }
+        let old: TextSlotFormat = serde_json::from_value(format).expect("old format loads");
+        assert!((old.line_spacing - 1.2).abs() < 1e-6);
+        assert!(old.paragraph_spacing.abs() < 1e-6);
+
+        // A box that follows its style takes a new spacing; one with its own keeps it.
+        let mut follows = old.clone();
+        let mut own = TextSlotFormat {
+            paragraph_spacing: 1.0,
+            ..old.clone()
+        };
+        let new = TextSlotFormat {
+            line_spacing: 1.5,
+            paragraph_spacing: 0.5,
+            ..old.clone()
+        };
+        follows.follow(&old, &new);
+        own.follow(&old, &new);
+        assert_eq!(follows, new);
+        assert!((own.line_spacing - 1.5).abs() < 1e-6);
+        assert!((own.paragraph_spacing - 1.0).abs() < 1e-6);
+    }
 
     #[test]
     fn square_140_on_a4_landscape_fits_with_crop_and_fold_marks() {

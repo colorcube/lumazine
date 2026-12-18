@@ -18,7 +18,7 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
-    // Development aid: `--screenshot text|image|layouts|styles|output <file.ppm> [photo]` shows the scene, saves it,
+    // Development aid: `--screenshot text|textpanel|image|layouts|styles|output <file.ppm> [photo]` shows the scene, saves it,
     // quits.
     let dev_shot = args.iter().position(|a| a == "--screenshot").and_then(|i| {
         Some((
@@ -62,6 +62,7 @@ fn main() -> ExitCode {
             if let Some((scene, path, photo)) = dev_shot {
                 let scene = match scene.as_str() {
                     "image" => lumazine_ui_egui::DevShotScene::Image,
+                    "textpanel" => lumazine_ui_egui::DevShotScene::TextPanel,
                     "layouts" => lumazine_ui_egui::DevShotScene::Layouts,
                     "styles" => lumazine_ui_egui::DevShotScene::Styles,
                     "output" => lumazine_ui_egui::DevShotScene::Output,

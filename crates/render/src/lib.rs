@@ -683,7 +683,8 @@ pub fn text_style(slot: &TextSlot, size_mm: (f32, f32)) -> TextStyle {
             TextAlign::Right => AxisAlign::End,
         },
         vertical: slot.v_align,
-        ..TextStyle::default()
+        line_spacing: slot.line_spacing,
+        paragraph_spacing: slot.paragraph_spacing,
     };
     if slot.auto_fit {
         style.size_pt = lumaprint_text::fit_font_size(&slot.text, &style, size_mm);
