@@ -2,3 +2,5 @@
 **/*.rs.bk
 *.lumazine.tmp
 .DS_Store
+/.cargo/config.toml
+/dist/

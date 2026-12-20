@@ -17,17 +17,15 @@ LumaZine-Druck ist noch ungetestet. Vor dem ersten Testdruck:
 - [ ] Export: LumaZine exportiert PNG, LumaPrint hat einen eigenen Export-Tab – nur angleichen, wenn LumaZine mehr braucht.
 
 
-### Bug
 
-- [x] Wenn man einen Text markiert mit der Maus wir gleichzeitig ein Rahmen aufgezogen. → Rahmen werden nur noch außerhalb von Bild- und Textrahmen aufgezogen (vorher zählten nur Bildrahmen).
+## App
 
-## Diverses
-
-- [x] Maus-Spinner wenn Daten geladen werden: Warte-Cursor beim Öffnen, Bilder hinzufügen (Dialog und Drag & Drop), PNG-/Kalibrier-Export und Druckdurchgang (die Arbeit läuft erst, wenn der Cursor sichtbar ist).
-- [x] Datei > Beenden (Ctrl+Q)
-- [x] letzte Dokumente merken: Datei > Zuletzt geöffnet (10 Einträge, nur vorhandene Dateien, „Liste leeren“), in den Benutzereinstellungen gespeichert.
-- [x] Frage bei ungespeichertem Dokument: „Änderungen speichern?“ (Speichern / Nicht speichern / Abbrechen) vor Neu, Öffnen, zuletzt geöffnet, Projekt hineinziehen und Beenden (auch über das Fenster-Schließen). Der Fenstertitel zeigt den Projektnamen und `*` bei Änderungen; Rückgängig bis zum gespeicherten Stand zählt als unverändert.
-- [x] Menüeinträge einheitlich wie in KDE-Apps (LumaPrint und LumaZine, gemeinsam im Kit): links Icon-Spalte (Icon, Häkchen oder Radio – oder leer, Text immer gleich eingerückt), rechtsbündig der Shortcut mit übersetzten Tasten (Strg/Umschalt); auch Untermenüs, Überschriften und Kontextmenüs. „Pool auf Bögen verteilen“ steht unter Bearbeiten.
+- [x] Icon entwerfen
+- [x] Installation wie in LumaPrint
+- [ ] Vorbereiten auf Publizierung auf Github – lokal fertig (Git-Abhängigkeit auf LumaPrint, `bin/use-local-lumaprint`, LICENSE, CHANGELOG); offen: LumaPrint pushen, Repo `colorcube/lumazine` anlegen, LumaPrint-Abhängigkeit auf einen Tag festlegen
+- [ ] package build und release (gh) wie LumaPrint – Workflows und `nfpm.yaml` fertig; offen: erster Lauf auf GitHub
+- [x] README.md ähnlich LumaPrint. LumaZine als experimantelles "Photo Zine & Booklet Studio" beschreiben
+- [x] Hinweis in README zu LumaPrint <-> LumaZine
 
 ## Später
 

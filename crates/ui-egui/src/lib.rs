@@ -392,6 +392,28 @@ impl Default for LumaZineApp {
     }
 }
 
+/// Embedded 128×128 RGBA application icon (`share/icons/hicolor/128x128/apps/de.colorcube.lumazine.png`).
+pub const APP_ICON_PNG: &[u8] =
+    include_bytes!("../../../share/icons/hicolor/128x128/apps/de.colorcube.lumazine.png");
+
+/// Decodes the embedded application icon into [`egui::IconData`] for the window (as LumaPrint does).
+pub fn app_icon_data() -> egui::IconData {
+    let decoder = png::Decoder::new(std::io::Cursor::new(APP_ICON_PNG));
+    if let Ok(mut reader) = decoder.read_info() {
+        let buf_len = reader.output_buffer_size().unwrap_or(128 * 128 * 4);
+        let mut buf = vec![0_u8; buf_len];
+        if let Ok(info) = reader.next_frame(&mut buf) {
+            buf.truncate(info.buffer_size());
+            return egui::IconData {
+                rgba: buf,
+                width: info.width,
+                height: info.height,
+            };
+        }
+    }
+    egui::IconData::default()
+}
+
 impl LumaZineApp {
     /// Initializes process-wide language from the user environment before the first frame.
     pub fn init_language() -> Language {
@@ -6446,5 +6468,15 @@ mod tests {
             .cloned()
             .expect("slot");
         assert_eq!(slot.font_size_pt, size);
+    }
+}
+
+#[cfg(test)]
+mod app_icon_tests {
+    #[test]
+    fn the_window_icon_decodes_at_128_pixels() {
+        let icon = super::app_icon_data();
+        assert_eq!((icon.width, icon.height), (128, 128));
+        assert_eq!(icon.rgba.len(), 128 * 128 * 4);
     }
 }

@@ -1,0 +1,114 @@
+<p align="center"><img src="../share/icons/hicolor/scalable/apps/de.colorcube.lumazine.svg" width="112" alt="LumaZine-Icon"></p>
+
+# LumaZine — Photo Zine & Booklet Studio
+
+> **Sprache / Language:** Deutsch | [English](../README.md)
+
+**LumaZine** ist ein **experimentelles** Studio für Fine-Art-Fotozines und rückendrahtgeheftete Hefte unter Linux, geschrieben in Rust. Du legst Fotos und Text auf Doppelseiten an, LumaZine schießt die Seiten für die Rückendrahtheftung auf Druckbögen aus und druckt sie in 16 Bit mit ICC-Profilen über CUPS, mit geführtem manuellem Duplex.
+
+> [!WARNING]
+> **Experimentell.** LumaZine ist ein junges Geschwister von [LumaPrint](https://github.com/colorcube/lumaprint) und ändert sich schnell; Projektdateien bleiben zwischen Versionen nicht unbedingt kompatibel. Der Druck ist umgesetzt, aber noch nicht mit echten Drucken geprüft. Entwickelt unter Fedora (KDE Plasma, Wayland) mit einem Epson SureColor SC-P900.
+
+![LumaZine – Doppelseiten-Editor mit Bilder-Pool, Bogenliste und Einstellungen](images/lumazine-de.png)
+
+## LumaPrint und LumaZine
+
+LumaZine und [LumaPrint](https://github.com/colorcube/lumaprint) sind zwei Apps einer Familie mit verschiedenen Aufgaben:
+
+| | **LumaPrint** | **LumaZine** |
+| :--- | :--- | :--- |
+| **Macht** | Einzelne Fine-Art-Drucke: ein oder mehrere Fotos pro Bogen | Fotozines und Hefte: Seiten, die gefalzt und geheftet werden |
+| **Layout** | Bogen-Layouts (Standard, Sammelbogen, Vorlagen, Galeriekeilrahmen, Panorama) | Doppelseiten auf einem Seitenraster mit Bild- und Textrahmen, Formatvorlagen |
+| **Ausgabe** | Bögen so, wie sie angelegt sind | Für Rückendrahtheftung ausgeschossene Seiten, Umschlag- und Innenpapier, manuelles Duplex |
+| **Stand** | Beta, mit echten Drucken geprüft | Experimentell |
+
+LumaZine baut auf LumaPrint auf: Es nutzt LumaPrints Farbmanagement (LittleCMS 2, Softproof), das Laden der Bilder, den CUPS-Druck, den Textsatz und die gemeinsamen Teile der Oberfläche (Themes, Docks, Bilder-Pool, Formatleiste, Menüs). Beide Apps sehen gleich aus und bedienen sich gleich; eine Verbesserung an einem gemeinsamen Teil kommt beiden zugute. Die gemeinsamen Crates kommen direkt aus dem LumaPrint-Repository (siehe [Entwicklung](#entwicklung)).
+
+## Funktionen
+
+- **Zine-Geometrie in drei Ebenen:** Druckbogen (z. B. A4 quer), Endformat der Seite (z. B. 140 × 140 mm) und Anschnitt, mit Prüfung, ob Schnitt- und Falzmarken passen, und einer Bund-Regel für die Mitteldoppelseite.
+- **Doppelseiten auf einem Seitenraster:** Seitenlayouts, Bildrahmen (einpassen / ausfüllen, verschieben und zoomen, drehen, spiegeln, Position im Rahmen) und Textrahmen, direkt auf der Seite bearbeitet.
+- **Text mit Formatvorlagen:** Schriften und Schnitte des Systems, Größe oder *an Rahmen anpassen*, Ausrichtung, Farbe, Zeilen- und Absatzabstand; Vorlagen für alle Textboxen, jede Box darf abweichen.
+- **Bilder-Pool:** Fotos hinzufügen (auch per Drag & Drop), auf Rahmen legen, durch Ziehen tauschen, den Pool auf die Seiten verteilen.
+- **Ausschießen für Rückendrahtheftung:** Seitenzahl in Viererschritten, Bögen zentriert, Schnitt- und Falzmarken.
+- **Druck und Ausgabe:** Umschlag- und Innenpapier getrennt, jeweils mit eigenen CUPS-Druckereinstellungen (aus der PPD des Druckers), ICC-Profil und Rendering-Intent; geführte manuelle Duplex-Durchgänge mit Kalibrierungsblatt; Export aller Bögen als PNG.
+- **Softproof** mit Papierweiß-Simulation und Gamut-Warnung, Zoom in echter Größe.
+- **Desktop-App wie LumaPrint:** Deutsch und Englisch, KDE-Themes und -Schriften, Rückfrage bei ungespeicherten Änderungen, zuletzt geöffnete Projekte, Rückgängig / Wiederholen.
+
+## Schnellstart
+
+### 1. Voraussetzungen (Linux)
+
+- **Display-Server:** Wayland (empfohlen) oder X11.
+- **CUPS** `>= 2.3` zum Drucken.
+- **Rust** `>= 1.89` zum Bauen aus den Quellen.
+
+```bash
+# Debian / Ubuntu
+sudo apt install build-essential pkg-config liblcms2-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev cups-client
+
+# Fedora
+sudo dnf install gcc pkgconf-pkg-config lcms2-devel wayland-devel libxkbcommon-devel mesa-libGL-devel cups-ipptool
+
+# Arch Linux
+sudo pacman -S base-devel pkgconf lcms2 wayland libxkbcommon mesa libcups
+```
+
+### 2. Installieren oder starten
+
+Das `.deb`- oder `.rpm`-Paket aus den [GitHub-Releases](https://github.com/colorcube/lumazine/releases) installieren (enthält `lumazine`, `lumazine-cli`, Desktop-Eintrag, Icon und den Dateityp `.lumazine`):
+
+```bash
+sudo dnf install ./lumazine-*.x86_64.rpm      # Fedora / openSUSE
+sudo apt install ./lumazine_*_amd64.deb       # Debian / Ubuntu
+```
+
+Oder aus dem Quellcode bauen und starten:
+
+```bash
+cargo run --release -p lumazine
+
+./bin/install-desktop              # baut --release und installiert nach ~/.local/{bin,share}
+./bin/install-desktop --uninstall  # entfernt die installierten Dateien
+```
+
+### 3. Ein erstes Zine
+
+1. **Neues Zine:** *Datei → Neues Zine* legt ein 12-seitiges Zine mit 140 × 140 mm auf A4 quer an; die Maße stehen unter *Einstellungen → Format*.
+2. **Fotos hinzufügen:** *Hinzufügen* im Bilder-Pool (oder Dateien ins Fenster ziehen), dann auf die Rahmen ziehen oder *Bearbeiten → Pool auf Bögen verteilen*.
+3. **Gestalten:** Seitenlayouts unter *Layout* wählen, auf freier Fläche einen Rahmen aufziehen, Doppelklick in einen Rahmen für Text, in der Formatleiste eine Formatvorlage wählen.
+4. **Drucken:** unter *Ausgabe* Drucker, Papier und ICC-Profil für Innen- (und Umschlag-)Papier wählen, dann die Druckdurchgänge der Reihe nach starten; den Stapel wenden, wie es der Duplex-Assistent sagt.
+
+### 4. Kommandozeile (`lumazine-cli`)
+
+```bash
+lumazine-cli new zine.lumazine --title "Mein Zine" --sheet A4 --trim 140x140 --pages 12
+lumazine-cli validate zine.lumazine          # Geometrie, Marken, Bund-Regel, Fotos
+lumazine-cli impose zine.lumazine            # Ausschießtabelle und Duplex-Durchgänge
+lumazine-cli render-sheets zine.lumazine --out-dir boegen/
+lumazine-cli export-calibration zine.lumazine --out-dir kalibrierung/
+lumazine-cli print zine.lumazine --pass inner-fronts --dry-run   # zeigt die lp-Befehle
+```
+
+## Entwicklung
+
+```bash
+cargo run --release -p lumazine
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+**LumaPrint-Crates.** `Cargo.toml` bezieht die gemeinsamen `lumaprint-*`-Crates (und LumaPrints gepatchtes `winit`) aus dem LumaPrint-Repository auf GitHub. Um beide Apps zusammen zu ändern, LumaPrint neben LumaZine auschecken (`../LumaPrint`) und
+
+```bash
+./bin/use-local-lumaprint        # baut gegen ../LumaPrint (nicht eingecheckte .cargo/config.toml)
+./bin/use-local-lumaprint --off  # wieder LumaPrint von GitHub
+```
+
+`Cargo.lock` nennt dann ggf. den lokalen Checkout; CI und Releases bauen ohne `--locked` und holen LumaPrint von GitHub.
+
+Bildschirmfotos zur Kontrolle der Oberfläche und die Architektur: siehe [README.md](../README.md#development).
+
+## Lizenz
+
+[GPL-3.0-or-later](../LICENSE)

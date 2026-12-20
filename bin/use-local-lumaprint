@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Builds LumaZine against a LumaPrint checkout next to this one (../LumaPrint) instead of the
+# LumaPrint repository on GitHub, for developing both together. Writes the untracked
+# .cargo/config.toml; `--off` removes it again.
+set -euo pipefail
+
+PROJECT_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+CONFIG="${PROJECT_ROOT}/.cargo/config.toml"
+LUMAPRINT="${LUMAPRINT_DIR:-${PROJECT_ROOT}/../LumaPrint}"
+
+if [[ "${1:-}" == "--off" ]]; then
+    rm -f "${CONFIG}"
+    echo "✓ LumaZine uses LumaPrint from GitHub again"
+    exit 0
+fi
+
+if [[ ! -f "${LUMAPRINT}/crates/ui-kit/Cargo.toml" ]]; then
+    echo "LumaPrint checkout not found at ${LUMAPRINT} (set LUMAPRINT_DIR)" >&2
+    exit 1
+fi
+LUMAPRINT="$(cd "${LUMAPRINT}" && pwd)"
+
+mkdir -p "${PROJECT_ROOT}/.cargo"
+{
+    echo "# Written by bin/use-local-lumaprint (untracked): LumaPrint crates from ${LUMAPRINT}."
+    echo '[patch."https://github.com/colorcube/lumaprint"]'
+    for crate in i18n geom color cms codecs cups doc ui-kit text; do
+        echo "lumaprint-${crate} = { path = \"${LUMAPRINT}/crates/${crate}\" }"
+    done
+} > "${CONFIG}"
+echo "✓ LumaZine uses LumaPrint from ${LUMAPRINT} (bin/use-local-lumaprint --off to undo)"

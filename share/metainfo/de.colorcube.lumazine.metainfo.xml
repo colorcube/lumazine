@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>de.colorcube.lumazine</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>LumaZine</name>
+  <summary>Experimental studio for fine-art photo zines and booklets</summary>
+  <summary xml:lang="de">Experimentelles Studio für Fine-Art-Fotozines und -Hefte</summary>
+  <developer id="de.colorcube">
+    <name>René Fritz</name>
+  </developer>
+  <description>
+    <p>
+      LumaZine is an experimental photo zine and booklet studio for Linux and CUPS, a sibling of
+      LumaPrint. It lays out photos and text on spreads, imposes them for saddle stitching and
+      prints the sheets in 16-bit color with ICC profiles and guided manual duplex.
+    </p>
+    <ul>
+      <li>Spreads on a page grid with layouts, image and text frames, format styles and live soft proof</li>
+      <li>Saddle-stitch imposition with bleed, crop and fold marks and a centre-spread gutter rule</li>
+      <li>Separate cover and inner paper with their own printer settings and ICC profiles</li>
+      <li>Guided manual duplex passes with a calibration sheet</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">de.colorcube.lumazine.desktop</launchable>
+  <url type="homepage">https://github.com/colorcube/lumazine</url>
+  <url type="bugtracker">https://github.com/colorcube/lumazine/issues</url>
+  <url type="vcs-browser">https://github.com/colorcube/lumazine</url>
+  <categories>
+    <category>Graphics</category>
+    <category>Photography</category>
+    <category>Publishing</category>
+  </categories>
+  <keywords>
+    <keyword>zine</keyword>
+    <keyword>booklet</keyword>
+    <keyword>imposition</keyword>
+    <keyword>printing</keyword>
+    <keyword>CUPS</keyword>
+  </keywords>
+  <provides>
+    <binary>lumazine</binary>
+    <binary>lumazine-cli</binary>
+  </provides>
+  <requires>
+    <display_length compare="ge">720</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+</component>

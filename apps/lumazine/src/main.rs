@@ -43,6 +43,7 @@ fn main() -> ExitCode {
         viewport: egui::ViewportBuilder::default()
             .with_title("LumaZine — Fine-Art Photo Zine & Booklet Studio")
             .with_app_id("de.colorcube.lumazine")
+            .with_icon(lumazine_ui_egui::app_icon_data())
             .with_inner_size([1520.0, 960.0])
             .with_min_inner_size([1100.0, 720.0])
             .with_drag_and_drop(true),

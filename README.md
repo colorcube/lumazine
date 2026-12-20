@@ -1,18 +1,96 @@
-# LumaZine — Fine-Art Photo Zine & Booklet Studio
+<p align="center"><img src="share/icons/hicolor/scalable/apps/de.colorcube.lumazine.svg" width="112" alt="LumaZine icon"></p>
 
-**LumaZine** ist ein in sicherem Rust (`unsafe_code = "forbid"`) entwickeltes Layout-, Ausschieß- und 16-Bit-Druck-Werkzeug für Fine-Art-Fotozines und sattelgeheftete Fotobücher unter Linux.
+# LumaZine — Photo Zine & Booklet Studio
 
-## Architektur (`L0 → L6`)
+> **Language / Sprache:** English | [Deutsch](docs/README.de.md)
 
-- **L0 / L4 (geteilt mit `LumaPrint`):** `lumaprint-geom`, `lumaprint-color`, `lumaprint-cms` (`liblcms2` 16-Bit), `lumaprint-codecs`, `lumaprint-cups`, `lumaprint-i18n`, `lumaprint-ui-kit` (Themes, locale-bewusste Zahlen-/Längenfelder, Menü-Helfer)
-- **L1 `lumazine-doc`:** 3-Ebenen-Geometriemodell (`sheet_size`, `trim_size`, `bleed_mm`), getrennte Umschlag-/Inhalts-Papierprofile, Bilderpool, Spreads & minimalistische Text-Slots
-- **L2 `lumazine-grid`:** Parametrisches `12 × 12`-Seitenraster, kuratierte Template-Bibliothek, Mittelblatt-Bundschutz (`GutterRule`), Benutzer-Presets
-- **L2 `lumazine-impose`:** Sattelheftungs-Ausschießen (`N % 4 == 0`), Bogen-Zentrierung, automatische Schnitt-/Falzmarken-Platzprüfung, geführte manuelle Duplex-Pässe & Kalibrierungsblatt
-- **L3 `lumazine-render`:** Multithreaded 16-Bit-Renderer (`rayon`) mit Lanczos3-Resampling, `ab_glyph`-Text-Rendering, Haarlinien-Marken und 16-Bit-ICC/Softproof-Pipeline
-- **L5 `lumazine-engine`:** `ZineSession` + Command-Registry mit vollständigem Undo/Redo und CUPS-Druckorchestrierung
-- **L6 `lumazine-ui-egui`, `lumazine` & `lumazine-cli`:** Fine-Art Desktop-GUI (`egui`/`eframe`, zweisprachig DE/EN, Studio Dark / Breeze Dark / Breeze Light, Bilderpool + 1-Klick-Bildtausch, Live-Softproof, Manueller Duplex-Assistent) und Headless CLI
+**LumaZine** is an **experimental** studio for fine-art photo zines and saddle-stitched booklets on Linux, written in Rust. You lay out photos and text on spreads, LumaZine imposes the pages onto print sheets for saddle stitching and prints them in 16-bit color with ICC profiles through CUPS, with guided manual duplex.
 
-## Bauen, Starten & Testen
+> [!WARNING]
+> **Experimental.** LumaZine is a young sibling of [LumaPrint](https://github.com/colorcube/lumaprint) and changes quickly; project files may not stay compatible between versions. Printing is implemented but not yet verified with real prints. Developed on Fedora (KDE Plasma, Wayland) with an Epson SureColor SC-P900.
+
+![LumaZine – spread editor with image pool, sheet list and settings](docs/images/lumazine.png)
+
+## LumaPrint and LumaZine
+
+LumaZine and [LumaPrint](https://github.com/colorcube/lumaprint) are two apps of one family with different jobs:
+
+| | **LumaPrint** | **LumaZine** |
+| :--- | :--- | :--- |
+| **Makes** | Single fine-art prints: one or more photos per sheet | Photo zines and booklets: pages that are folded and stapled |
+| **Layout** | Sheet layouts (standard, collection sheet, templates, gallery wrap, panorama) | Spreads on a page grid with image and text frames, format styles |
+| **Output** | Sheets as they are laid out | Pages imposed for saddle stitching, cover and inner paper, manual duplex |
+| **Status** | Beta, verified with real prints | Experimental |
+
+LumaZine is built on LumaPrint: it uses LumaPrint's color management (LittleCMS 2, soft proof), image loading, CUPS printing, text layout and its shared user interface parts (themes, docks, image pool, format bar, menus). Both apps look and work alike; an improvement in one of the shared parts reaches both. The shared crates come straight from the LumaPrint repository (see [Development](#development)).
+
+## Features
+
+- **Zine geometry in three layers:** print sheet (e.g. A4 landscape), trimmed page (e.g. 140 × 140 mm) and bleed, with a check whether crop and fold marks fit, and a gutter rule for the centre spread.
+- **Spreads on a page grid:** page layouts, image frames (fit / fill, pan and zoom, rotate, flip, position in the frame) and text frames edited directly on the page.
+- **Text with format styles:** fonts and cuts of the system, size or *fit to frame*, alignment, colour, line and paragraph spacing; styles shared by the text boxes, each box may deviate.
+- **Image pool:** add photos (also by drag and drop), place them on frames, swap them by dragging, distribute the pool onto the pages.
+- **Imposition for saddle stitching:** page count in steps of four, sheets centred, crop and fold marks.
+- **Print and output:** separate cover and inner paper with their own CUPS printer settings (from the printer's PPD), ICC profile and rendering intent; guided manual duplex passes with a calibration sheet; export of all sheets as PNG.
+- **Soft proof** with paper white simulation and gamut warning, zoom in real size.
+- **Desktop app as LumaPrint:** English and German, KDE themes and fonts, unsaved-changes question, recent projects, undo / redo.
+
+## Quickstart
+
+### 1. Prerequisites (Linux)
+
+- **Display server:** Wayland (recommended) or X11.
+- **CUPS** `>= 2.3` for printing.
+- **Rust** `>= 1.89` to build from source.
+
+```bash
+# Debian / Ubuntu
+sudo apt install build-essential pkg-config liblcms2-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev cups-client
+
+# Fedora
+sudo dnf install gcc pkgconf-pkg-config lcms2-devel wayland-devel libxkbcommon-devel mesa-libGL-devel cups-ipptool
+
+# Arch Linux
+sudo pacman -S base-devel pkgconf lcms2 wayland libxkbcommon mesa libcups
+```
+
+### 2. Install or start
+
+Install the `.deb` or `.rpm` package from [GitHub Releases](https://github.com/colorcube/lumazine/releases) (includes `lumazine`, `lumazine-cli`, desktop entry, icon and the `.lumazine` file type):
+
+```bash
+sudo dnf install ./lumazine-*.x86_64.rpm      # Fedora / openSUSE
+sudo apt install ./lumazine_*_amd64.deb       # Debian / Ubuntu
+```
+
+Or build and start from a source checkout:
+
+```bash
+cargo run --release -p lumazine
+
+./bin/install-desktop              # builds --release and installs into ~/.local/{bin,share}
+./bin/install-desktop --uninstall  # removes the installed files
+```
+
+### 3. A first zine
+
+1. **New zine:** *File → New Zine* starts a 12-page 140 × 140 mm zine on A4 landscape; change the sizes under *Settings → Format*.
+2. **Add photos:** *Add* in the image pool (or drag files into the window), then drag them onto the frames, or *Edit → Distribute pool onto sheets*.
+3. **Lay out:** choose page layouts under *Layout*, drag on an empty area to draw a frame, double-click a frame to write text, choose a format style in the format bar.
+4. **Print:** under *Output* choose printer, paper and ICC profile for the inner (and cover) paper, then run the print passes in order; turn the stack as the duplex assistant says.
+
+### 4. Command line (`lumazine-cli`)
+
+```bash
+lumazine-cli new zine.lumazine --title "My Zine" --sheet A4 --trim 140x140 --pages 12
+lumazine-cli validate zine.lumazine          # geometry, marks, gutter rule, photos
+lumazine-cli impose zine.lumazine            # imposition table and duplex passes
+lumazine-cli render-sheets zine.lumazine --out-dir sheets/
+lumazine-cli export-calibration zine.lumazine --out-dir calibration/
+lumazine-cli print zine.lumazine --pass inner-fronts --dry-run   # shows the lp commands
+```
+
+## Development
 
 ```bash
 cargo run --release -p lumazine
@@ -20,4 +98,27 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-Bildschirmfoto zur Kontrolle der Oberfläche (Entwicklung): `lumazine --screenshot text|textpanel|menu-file|menu-view|menu-edit|menu-settings|image|layouts|styles|output datei.ppm [foto]` zeigt den Umschlag mit bearbeiteter Textbox (`textpanel`: mit offenem „Aa…“-Panel; `menu-file|menu-view|menu-edit|menu-settings`: mit geöffnetem Menü) bzw. gewähltem Bildrahmen (mit `foto` darin; `layouts` mit dem Dock-Reiter „Layout“, `styles` mit gewählter Formatvorlage, `output` mit dem Reiter „Ausgabe“), speichert das Fenster als PPM und beendet sich.
+**LumaPrint crates.** `Cargo.toml` takes the shared `lumaprint-*` crates (and LumaPrint's patched `winit`) from the LumaPrint repository on GitHub. To change both apps together, check out LumaPrint next to LumaZine (`../LumaPrint`) and run
+
+```bash
+./bin/use-local-lumaprint        # builds against ../LumaPrint (untracked .cargo/config.toml)
+./bin/use-local-lumaprint --off  # back to LumaPrint from GitHub
+```
+
+`Cargo.lock` may then name the local checkout; CI and releases build without `--locked` and resolve LumaPrint from GitHub.
+
+**Screenshots for checking the UI:** `lumazine --screenshot text|textpanel|menu-file|menu-view|menu-edit|menu-settings|image|layouts|styles|output file.ppm [photo]` shows the cover with an edited text box (`textpanel`: with the *Aa…* panel open; `menu-…`: with a menu open) or a selected image frame (with `photo` in it; `layouts` with the *Layout* tab, `styles` with a format style chosen, `output` with the *Output* tab), saves the window as PPM and quits.
+
+**Architecture (`L0 → L6`):**
+
+- **L0 / L4 (shared with LumaPrint):** `lumaprint-geom`, `lumaprint-color`, `lumaprint-cms` (LittleCMS 2, 16-bit), `lumaprint-codecs`, `lumaprint-cups`, `lumaprint-doc`, `lumaprint-text`, `lumaprint-i18n`, `lumaprint-ui-kit`
+- **L1 `lumazine-doc`:** three-layer geometry, cover and inner paper profiles, image pool, spreads, image and text frames, format styles
+- **L2 `lumazine-grid`:** page grid, layout library, gutter rule
+- **L2 `lumazine-impose`:** saddle-stitch imposition, sheet centring, mark space check, manual duplex passes and calibration sheet
+- **L3 `lumazine-render`:** multithreaded 16-bit renderer with ICC / soft proof pipeline, text and marks
+- **L5 `lumazine-engine`:** `ZineSession`, commands with undo / redo, CUPS print passes
+- **L6 `lumazine-ui-egui`, `lumazine`, `lumazine-cli`:** desktop app (`egui` / `eframe`) and command line
+
+## License
+
+[GPL-3.0-or-later](LICENSE)

@@ -1,0 +1,94 @@
+# nfpm configuration for lumazine (.deb & .rpm)
+# Build the binaries first:
+#   cargo build --release --workspace
+# Package:
+#   VERSION=0.1.0 nfpm package --packager deb --target dist/
+#   VERSION=0.1.0 nfpm package --packager rpm --target dist/
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: "lumazine"
+arch: "amd64"
+platform: "linux"
+version: "${VERSION}"
+section: "graphics"
+priority: "optional"
+maintainer: "colorcube"
+description: |
+  LumaZine — experimental studio for fine-art photo zines and saddle-stitched
+  booklets for Linux (CUPS), a sibling of LumaPrint.
+vendor: "colorcube"
+homepage: "https://github.com/colorcube/lumazine"
+license: "GPL-3.0-or-later"
+
+overrides:
+  deb:
+    depends:
+      - libc6
+      - liblcms2-2
+      - libgl1
+      - libwayland-client0 | libx11-6
+      - libxkbcommon0
+    recommends:
+      - cups-client
+  rpm:
+    depends:
+      - lcms2
+      - mesa-libGL
+      - libxkbcommon
+    recommends:
+      - cups-client
+
+contents:
+  - src: ./target/release/lumazine
+    dst: /usr/bin/lumazine
+    file_info:
+      mode: 0755
+
+  - src: ./target/release/lumazine-cli
+    dst: /usr/bin/lumazine-cli
+    file_info:
+      mode: 0755
+
+  - src: ./share/applications/de.colorcube.lumazine.desktop
+    dst: /usr/share/applications/de.colorcube.lumazine.desktop
+    file_info:
+      mode: 0644
+
+  - src: ./share/metainfo/de.colorcube.lumazine.metainfo.xml
+    dst: /usr/share/metainfo/de.colorcube.lumazine.metainfo.xml
+    file_info:
+      mode: 0644
+
+  - src: ./share/mime/packages/de.colorcube.lumazine.xml
+    dst: /usr/share/mime/packages/de.colorcube.lumazine.xml
+    file_info:
+      mode: 0644
+
+  - src: ./share/icons/hicolor/scalable/apps/de.colorcube.lumazine.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/de.colorcube.lumazine.svg
+    file_info:
+      mode: 0644
+
+  - src: ./share/icons/hicolor/128x128/apps/de.colorcube.lumazine.png
+    dst: /usr/share/icons/hicolor/128x128/apps/de.colorcube.lumazine.png
+    file_info:
+      mode: 0644
+
+  - src: ./README.md
+    dst: /usr/share/doc/lumazine/README.md
+    file_info:
+      mode: 0644
+
+  - src: ./CHANGELOG.md
+    dst: /usr/share/doc/lumazine/CHANGELOG.md
+    file_info:
+      mode: 0644
+
+  - src: ./LICENSE
+    dst: /usr/share/doc/lumazine/LICENSE
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: ./packaging/postinstall.sh
+  postremove: ./packaging/postinstall.sh
