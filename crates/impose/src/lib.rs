@@ -18,7 +18,7 @@
 )]
 
 use lumaprint_geom::{RectMm, SizeMm};
-use lumazine_doc::{DuplexFlip, MarkMode, ZineGeometry, ZineProject};
+use lumazine_doc::{DuplexFlip, MarkMode, PrintSetup, ZineGeometry, ZineProject};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -157,12 +157,10 @@ pub fn solve_sheet_side(
         });
     }
 
-    let (dx, dy) = match pages.side {
-        SheetSide::Front => (0.0, 0.0),
-        SheetSide::Back => project.print_setup.duplex_offset_mm,
+    let ((dx, dy), rotate_180) = match pages.side {
+        SheetSide::Front => ((0.0, 0.0), false),
+        SheetSide::Back => back_side_placement(&project.print_setup),
     };
-    let rotate_180 =
-        pages.side == SheetSide::Back && project.print_setup.duplex_flip == DuplexFlip::LongEdge;
 
     let origin_x = (geom.sheet_size.width_mm - spread.width_mm) * 0.5 + dx;
     let origin_y = (geom.sheet_size.height_mm - spread.height_mm) * 0.5 + dy;
@@ -402,6 +400,18 @@ pub fn build_print_passes(project: &ZineProject) -> Result<Vec<GuidedPrintPass>,
     }
 
     Ok(passes)
+}
+
+/// Where a back side lands on the sheet: the duplex offset, which moves the back in its own
+/// reading orientation (as one reads the printed back), and whether the back is rotated 180°
+/// because the stack is turned over around the long edge. The zine's back sides and the back of
+/// the duplex calibration sheet both use it, so a measured offset applies to the zine as is.
+#[must_use]
+pub fn back_side_placement(setup: &PrintSetup) -> ((f64, f64), bool) {
+    (
+        setup.duplex_offset_mm,
+        setup.duplex_flip == DuplexFlip::LongEdge,
+    )
 }
 
 #[cfg(test)]

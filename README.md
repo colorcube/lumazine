@@ -31,7 +31,7 @@ LumaZine is built on LumaPrint: it uses LumaPrint's color management (LittleCMS 
 - **Text with format styles:** fonts and cuts of the system, size or *fit to frame*, alignment, colour, line and paragraph spacing; styles shared by the text boxes, each box may deviate.
 - **Image pool:** add photos (also by drag and drop), place them on frames, swap them by dragging, distribute the pool onto the pages.
 - **Imposition for saddle stitching:** page count in steps of four, sheets centred, crop and fold marks.
-- **Print and output:** separate cover and inner paper with their own CUPS printer settings (from the printer's PPD), ICC profile and rendering intent; guided manual duplex passes with a calibration sheet; export of all sheets as PNG.
+- **Print and output:** separate cover and inner paper with their own CUPS printer settings (from the printer's PPD), ICC profile and rendering intent; guided manual duplex passes with a calibration sheet printed directly (big outlined side numbers and arrows show whether the sheet was turned the right way); export of all sheets as PNG.
 - **Soft proof** with paper white simulation and gamut warning, zoom in real size.
 - **Desktop app as LumaPrint:** English and German, KDE themes and fonts, unsaved-changes question, recent projects, undo / redo.
 
@@ -77,7 +77,7 @@ cargo run --release -p lumazine
 1. **New zine:** *File → New Zine* starts a 12-page 140 × 140 mm zine on A4 landscape; change the sizes under *Settings → Format*.
 2. **Add photos:** *Add* in the image pool (or drag files into the window), then drag them onto the frames, or *Edit → Distribute pool onto sheets*.
 3. **Lay out:** choose page layouts under *Layout*, drag on an empty area to draw a frame, double-click a frame to write text, choose a format style in the format bar.
-4. **Print:** under *Output* choose printer, paper and ICC profile for the inner (and cover) paper, then run the print passes in order; turn the stack as the duplex assistant says.
+4. **Print:** under *Output* choose printer, paper and ICC profile for the inner (and cover) paper. Once per printer and paper size, calibrate the duplex offset under *Settings → Duplex calibration…*: print side 1, turn the sheet over, print side 2, hold it against the light and enter the offset it shows; it is kept per printer and paper size. Then run the print passes in order; turn the stack as the duplex assistant says.
 
 ### 4. Command line (`lumazine-cli`)
 
@@ -87,6 +87,7 @@ lumazine-cli validate zine.lumazine          # geometry, marks, gutter rule, pho
 lumazine-cli impose zine.lumazine            # imposition table and duplex passes
 lumazine-cli render-sheets zine.lumazine --out-dir sheets/
 lumazine-cli export-calibration zine.lumazine --out-dir calibration/
+lumazine-cli print-calibration zine.lumazine --side 1   # duplex calibration sheet, then --side 2 (--cover: cover paper)
 lumazine-cli print zine.lumazine --pass inner-fronts --dry-run   # shows the lp commands
 ```
 

@@ -21,7 +21,11 @@ mod tests {
     /// holds no stale entries and none that LumaPrint already translates.
     #[test]
     fn every_ui_text_has_a_german_translation() {
-        let used: BTreeSet<String> = tr_literals(include_str!("../lib.rs")).into_iter().collect();
+        // The UI and the texts the engine prints on sheets (duplex calibration).
+        let used: BTreeSet<String> = tr_literals(include_str!("../lib.rs"))
+            .into_iter()
+            .chain(tr_literals(include_str!("../../../engine/src/lib.rs")))
+            .collect();
         assert!(used.len() > 100, "found only {} tr! texts", used.len());
 
         let mut keys = BTreeSet::new();

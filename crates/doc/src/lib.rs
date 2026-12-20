@@ -344,6 +344,19 @@ impl Default for PaperProfile {
     }
 }
 
+/// Measured manual duplex offset of one printer and paper size. Kept in the app settings, not in
+/// the project: it belongs to the printer's paper path, so every zine on that printer and paper
+/// size uses it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DuplexOffset {
+    /// CUPS queue name.
+    pub printer: String,
+    /// PPD page size code of the sheet (e.g. `A4`), or `<w>x<h>mm` without a matching one.
+    pub paper_size: String,
+    /// `(dx_mm, dy_mm)` the back sides move by, in the back's reading orientation.
+    pub offset_mm: (f64, f64),
+}
+
 /// Complete print & manual duplex setup for a zine project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PrintSetup {
@@ -352,7 +365,9 @@ pub struct PrintSetup {
     pub cover_paper: Option<PaperProfile>,
     /// Paper/ICC profile for the inner sheets (and cover if `cover_paper` is `None`).
     pub inner_paper: PaperProfile,
-    /// Calibrated `(dx_mm, dy_mm)` offset applied to **Back** sides during manual duplex.
+    /// `(dx_mm, dy_mm)` offset applied to **Back** sides during manual duplex. When printing,
+    /// the app sets it from the measured [`DuplexOffset`] of the paper's printer and size; the
+    /// value stored here is only used where none is known (e.g. in the CLI).
     pub duplex_offset_mm: (f64, f64),
     /// Flip orientation when turning the stack over for pass 2.
     pub duplex_flip: DuplexFlip,

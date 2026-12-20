@@ -1898,6 +1898,7 @@ dependencies = [
  "lumaprint-cups",
  "lumaprint-doc",
  "lumaprint-geom",
+ "lumaprint-i18n",
  "lumazine-doc",
  "lumazine-grid",
  "lumazine-impose",

@@ -71,6 +71,7 @@ fn main() -> ExitCode {
                     "layouts" => lumazine_ui_egui::DevShotScene::Layouts,
                     "styles" => lumazine_ui_egui::DevShotScene::Styles,
                     "output" => lumazine_ui_egui::DevShotScene::Output,
+                    "calibration" => lumazine_ui_egui::DevShotScene::Calibration,
                     _ => lumazine_ui_egui::DevShotScene::Text,
                 };
                 app.screenshot_and_quit(scene, PathBuf::from(path), photo);

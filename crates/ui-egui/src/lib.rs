@@ -55,9 +55,9 @@ use lumaprint_ui_kit::{
     PrinterSettingsAction, PrinterSettingsView, printer_settings_section, truncate_label,
 };
 use lumazine_doc::{
-    AssetId, BleedEdges, DuplexFlip, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode,
-    PaperProfile, SlotId, TextAlign, TextFormatStyle, TextSlotFormat, TextStyleId, ZineGeometry,
-    ZineProject,
+    AssetId, BleedEdges, DuplexFlip, DuplexOffset, GridRect, GutterRule, ImageFit, ImageSlot,
+    MarkMode, PaperProfile, SlotId, TextAlign, TextFormatStyle, TextSlotFormat, TextStyleId,
+    ZineGeometry, ZineProject,
 };
 use lumazine_engine::{ZineCommand, ZineSession};
 use lumazine_grid::{
@@ -177,6 +177,9 @@ struct UserSettings {
     /// Recently opened or saved projects, newest first (*File → Recent projects*).
     #[serde(default)]
     recent_projects: Vec<PathBuf>,
+    /// Measured duplex offsets per printer and paper size (*Settings → Duplex calibration*).
+    #[serde(default)]
+    duplex_offsets: Vec<DuplexOffset>,
 }
 
 fn default_ui_scale() -> f32 {
@@ -199,6 +202,7 @@ impl Default for UserSettings {
             screen_pixels_per_mm: None,
             recent_fonts: Vec::new(),
             recent_projects: Vec::new(),
+            duplex_offsets: Vec::new(),
         }
     }
 }
@@ -283,6 +287,15 @@ pub struct LumaZineApp {
     /// Screen scale for the real-size zoom (monitor size from EDID, manual calibration).
     screen: ScreenScale,
     show_screen_calibration: bool,
+    /// *Settings → Duplex calibration* dialog open.
+    show_duplex_calibration: bool,
+    /// The calibration dialog calibrates the cover paper (else the inner paper).
+    calibration_cover: bool,
+    /// Result or error of the last calibration print.
+    calibration_status: Option<(String, bool)>,
+    /// Measured duplex offsets per printer and paper size (app settings); copied into every
+    /// session, which uses them when printing.
+    duplex_offsets: Vec<DuplexOffset>,
     /// Resolution of the current preview texture (grows with the zoom).
     preview_dpi: u32,
 
@@ -479,6 +492,10 @@ impl LumaZineApp {
             view: CanvasView::default(),
             screen: ScreenScale::with_calibration(saved.screen_pixels_per_mm),
             show_screen_calibration: false,
+            show_duplex_calibration: false,
+            calibration_cover: false,
+            calibration_status: None,
+            duplex_offsets: saved.duplex_offsets.clone(),
             preview_dpi: PREVIEW_DPI_STEPS[0],
             dock: saved.dock_layout(),
             last_canvas_area: Rect::NOTHING,
@@ -544,6 +561,7 @@ impl LumaZineApp {
             screen_pixels_per_mm: self.screen.calibration,
             recent_fonts: self.recent_fonts.clone(),
             recent_projects: self.recent_projects.clone(),
+            duplex_offsets: self.duplex_offsets.clone(),
         };
         settings.save();
     }
@@ -1159,6 +1177,9 @@ impl LumaZineApp {
             ) {
                 self.save_user_settings();
             }
+        }
+        if self.show_duplex_calibration {
+            self.duplex_calibration_window(ctx);
         }
         self.handle_keyboard_and_wheel_shortcuts(ctx);
 
@@ -1813,19 +1834,6 @@ impl LumaZineApp {
                                 }
                             });
                         }
-                        if menu_entry(ui, "🎯", tr!("Export duplex calibration sheet…"), "")
-                            && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                        {
-                            self.run_busy(move |app| {
-                                match app.session.export_duplex_calibration_sheets(&dir, 360) {
-                                    Ok((f, _)) => {
-                                        app.status_message =
-                                            format!("Calibration saved to {}", f.display());
-                                    }
-                                    Err(e) => app.status_message = format!("Error: {e}"),
-                                }
-                            });
-                        }
                         ui.separator();
                         if menu_entry(ui, "⏻", tr!("Quit"), "Ctrl+Q") {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -2033,6 +2041,9 @@ impl LumaZineApp {
                         ui.separator();
                         if menu_entry(ui, "📏", tr!("Calibrate screen…"), "") {
                             self.show_screen_calibration = true;
+                        }
+                        if menu_entry(ui, "🎯", tr!("Duplex calibration…"), "") {
+                            self.show_duplex_calibration = true;
                         }
                     });
                     self.menu_title_rects[3] = menu_3.response.rect;
@@ -4781,20 +4792,21 @@ impl LumaZineApp {
         }
 
         ui.add_space(6.0);
-        let (mut dx, mut dy) = self.session.project.print_setup.duplex_offset_mm;
-        let mut off_changed = false;
-        ui.horizontal(|ui| {
+        let inner = self.session.project.print_setup.inner_paper.clone();
+        let (x, y) = self.session.duplex_offset_for(&inner);
+        ui.horizontal_wrapped(|ui| {
             ui.label(tr!("Duplex offset:"));
-            off_changed |= add_length_drag(ui, &mut dx, -10.0..=10.0, 0.1, "X ", MM).changed();
-            off_changed |= add_length_drag(ui, &mut dy, -10.0..=10.0, 0.1, "Y ", MM).changed();
+            ui.label(
+                RichText::new(format!("X {x:+.1} mm · Y {y:+.1} mm")).color(self.tokens.text_dim),
+            );
+            if ui
+                .small_button(tr!("🎯 Calibrate…"))
+                .on_hover_text(tr!("Settings → Duplex calibration: print the calibration sheet and keep the offset per printer and paper size."))
+                .clicked()
+            {
+                self.show_duplex_calibration = true;
+            }
         });
-        if off_changed {
-            self.run_cmd(ZineCommand::SetDuplexOffset {
-                dx_mm: dx,
-                dy_mm: dy,
-            });
-        }
-
         ui.horizontal(|ui| {
             ui.selectable_value(
                 &mut self.session.project.print_setup.duplex_flip,
@@ -4849,6 +4861,223 @@ impl LumaZineApp {
             ui.add_space(4.0);
             let t = self.tokens;
             ui.label(RichText::new(text).color(if *failed { t.danger } else { t.text_dim }));
+        }
+    }
+
+    /// *Settings → Duplex calibration*: prints the calibration sheet on the inner (or cover)
+    /// paper and keeps the measured offset per printer and paper size in the settings.
+    fn duplex_calibration_window(&mut self, ctx: &Context) {
+        let t = self.tokens;
+        let mut open = true;
+        egui::Window::new(tr!("Duplex calibration"))
+            .id(egui::Id::new("duplex_calibration_window"))
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .default_width(470.0)
+            .show(ctx, |ui| {
+                ui.set_max_width(470.0);
+                ui.label(
+                    RichText::new(tr!("With manual duplex the back must land exactly on the front. Calibrate once per printer and paper size: the offset is kept in the settings and used by every zine printed on them."))
+                        .color(t.text_dim),
+                );
+                ui.add_space(8.0);
+
+                let has_cover = self.session.project.print_setup.cover_paper.is_some();
+                if !has_cover {
+                    self.calibration_cover = false;
+                }
+                let paper = self
+                    .session
+                    .project
+                    .print_setup
+                    .paper_for_sheet(self.calibration_cover)
+                    .clone();
+                let (printer, size) = self.session.duplex_offset_key(&paper);
+                let printer_label = self
+                    .session
+                    .printers
+                    .iter()
+                    .find(|p| p.queue_name == printer)
+                    .map_or_else(|| printer.clone(), |p| p.display_name.clone());
+                let size_label = self
+                    .session
+                    .sheet_page_size(&paper)
+                    .map_or_else(|| size.clone(), |(_, label)| label);
+                let mut offset = self.session.duplex_offset_for(&paper);
+                let mut offset_changed = false;
+
+                egui::Grid::new("duplex_calibration_grid")
+                    .num_columns(2)
+                    .spacing([14.0, 8.0])
+                    .min_col_width(110.0)
+                    .show(ui, |ui| {
+                        if has_cover {
+                            ui.label(RichText::new(tr!("Paper:")).color(t.text_dim));
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(
+                                    &mut self.calibration_cover,
+                                    false,
+                                    tr!("Inner paper"),
+                                );
+                                ui.selectable_value(
+                                    &mut self.calibration_cover,
+                                    true,
+                                    tr!("Cover paper"),
+                                );
+                            });
+                            ui.end_row();
+                        }
+                        ui.label(RichText::new(tr!("Printer:")).color(t.text_dim));
+                        ui.label(if printer.trim().is_empty() {
+                            tr!("None").to_string()
+                        } else {
+                            printer_label
+                        });
+                        ui.end_row();
+                        ui.label(RichText::new(tr!("Paper size:")).color(t.text_dim));
+                        ui.label(size_label);
+                        ui.end_row();
+                        ui.label(RichText::new(tr!("Turn over:")).color(t.text_dim));
+                        ui.label(match self.session.project.print_setup.duplex_flip {
+                            DuplexFlip::ShortEdge => tr!("Short Edge"),
+                            DuplexFlip::LongEdge => tr!("Long Edge (180°)"),
+                        })
+                        .on_hover_text(tr!("Set in the Output tab."));
+                        ui.end_row();
+                        ui.label(RichText::new(tr!("Duplex offset:")).color(t.text_dim));
+                        ui.horizontal(|ui| {
+                            offset_changed |=
+                                add_length_drag(ui, &mut offset.0, -10.0..=10.0, 0.1, "X ", MM)
+                                    .changed();
+                            offset_changed |=
+                                add_length_drag(ui, &mut offset.1, -10.0..=10.0, 0.1, "Y ", MM)
+                                    .changed();
+                        });
+                        ui.end_row();
+                    });
+                if offset_changed && !printer.trim().is_empty() {
+                    set_duplex_offset(&mut self.duplex_offsets, &printer, &size, offset);
+                    self.save_user_settings();
+                }
+
+                ui.add_space(10.0);
+                ui.label(RichText::new(tr!("Steps")).strong());
+                for step in [
+                    tr!("1. Print side 1 and let it dry."),
+                    tr!("2. Turn the sheet over as for the back sides and put it back in."),
+                    tr!("3. Print side 2."),
+                    tr!("4. Hold the sheet against the light, read the offset at the centre cross and correct X / Y above. Repeat with a new sheet until the crosses meet."),
+                ] {
+                    ui.label(step);
+                }
+                ui.add_space(6.0);
+                let can_print = !printer.trim().is_empty();
+                ui.horizontal(|ui| {
+                    let cover = self.calibration_cover;
+                    for (is_back, label) in
+                        [(false, tr!("🖨 Print side 1")), (true, tr!("🖨 Print side 2"))]
+                    {
+                        if ui.add_enabled(can_print, egui::Button::new(label)).clicked() {
+                            self.run_busy(move |app| {
+                                app.calibration_status = Some(
+                                    match app.session.print_duplex_calibration(is_back, cover, false)
+                                    {
+                                        Ok(job) => (format!("{label}: {job}"), false),
+                                        Err(e) => (format!("{}: {e}", tr!("Print error")), true),
+                                    },
+                                );
+                            });
+                        }
+                    }
+                    if ui
+                        .button(tr!("💾 Export as PNG…"))
+                        .on_hover_text(tr!("Saves both sides as PNG files (inner paper)."))
+                        .clicked()
+                        && let Some(dir) = rfd::FileDialog::new().pick_folder()
+                    {
+                        self.run_busy(move |app| {
+                            app.calibration_status = Some(
+                                match app.session.export_duplex_calibration_sheets(&dir, 360) {
+                                    Ok((f, _)) => (
+                                        tr!("Saved to {dir}", dir = f.parent().unwrap_or(&f).display()),
+                                        false,
+                                    ),
+                                    Err(e) => (format!("{}: {e}", tr!("Export error")), true),
+                                },
+                            );
+                        });
+                    }
+                });
+                if !can_print {
+                    ui.label(
+                        RichText::new(tr!("Choose a printer for this paper in the Output tab."))
+                            .color(t.danger),
+                    );
+                }
+                if let Some((text, failed)) = &self.calibration_status {
+                    ui.label(RichText::new(text).color(if *failed { t.danger } else { t.text_dim }));
+                }
+
+                if !self.duplex_offsets.is_empty() {
+                    ui.add_space(8.0);
+                    egui::CollapsingHeader::new(tr!(
+                        "Saved offsets ({count})",
+                        count = self.duplex_offsets.len()
+                    ))
+                    .id_salt("saved_duplex_offsets")
+                    .show(ui, |ui| {
+                        let mut remove = None;
+                        let mut changed = false;
+                        egui::Grid::new("saved_duplex_offsets_grid")
+                            .num_columns(4)
+                            .spacing([10.0, 6.0])
+                            .show(ui, |ui| {
+                                for (i, entry) in self.duplex_offsets.iter_mut().enumerate() {
+                                    ui.label(truncate_label(&entry.printer, 26));
+                                    ui.label(&entry.paper_size);
+                                    ui.horizontal(|ui| {
+                                        changed |= add_length_drag(
+                                            ui,
+                                            &mut entry.offset_mm.0,
+                                            -10.0..=10.0,
+                                            0.1,
+                                            "X ",
+                                            MM,
+                                        )
+                                        .changed();
+                                        changed |= add_length_drag(
+                                            ui,
+                                            &mut entry.offset_mm.1,
+                                            -10.0..=10.0,
+                                            0.1,
+                                            "Y ",
+                                            MM,
+                                        )
+                                        .changed();
+                                    });
+                                    if ui
+                                        .small_button("🗑")
+                                        .on_hover_text(tr!("Remove"))
+                                        .clicked()
+                                    {
+                                        remove = Some(i);
+                                    }
+                                    ui.end_row();
+                                }
+                            });
+                        if let Some(i) = remove {
+                            self.duplex_offsets.remove(i);
+                            changed = true;
+                        }
+                        if changed {
+                            self.save_user_settings();
+                        }
+                    });
+                }
+            });
+        if !open {
+            self.show_duplex_calibration = false;
         }
     }
 
@@ -4972,16 +5201,6 @@ impl LumaZineApp {
             });
         }
 
-        if ui
-            .button(tr!("🎯 Export duplex calibration sheet…"))
-            .clicked()
-            && let Some(dir) = rfd::FileDialog::new().pick_folder()
-        {
-            self.run_busy(move |app| {
-                let _ = app.session.export_duplex_calibration_sheets(&dir, 360);
-            });
-        }
-
         ui.add_space(6.0);
         card_frame(&t).show(ui, |ui| {
             ui.label(
@@ -5039,6 +5258,8 @@ pub enum DevShotScene {
     Output,
     /// A menu of the menu bar open (0 File, 1 View, 2 Edit, 3 Settings, 4 Help).
     Menu(usize),
+    /// The *Duplex calibration* dialog open.
+    Calibration,
 }
 
 struct DevShot {
@@ -5114,6 +5335,7 @@ impl LumaZineApp {
                     }
                 }
                 DevShotScene::Output => self.settings_tab = SettingsTab::Output,
+                DevShotScene::Calibration => self.show_duplex_calibration = true,
                 DevShotScene::Menu(_) => {}
                 DevShotScene::Styles => {
                     self.settings_tab = SettingsTab::Layout;
@@ -5145,9 +5367,33 @@ impl LumaZineApp {
             if let Err(e) = std::fs::write(&shot.path, ppm) {
                 eprintln!("screenshot: {e}");
             }
+            // The scene changed the project (photo placed): quit without asking to save.
+            self.close_confirmed = true;
+            self.pending_discard = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         ctx.request_repaint();
+    }
+}
+
+/// Sets the measured duplex offset of `printer` and `paper_size`, adding an entry if needed.
+fn set_duplex_offset(
+    offsets: &mut Vec<DuplexOffset>,
+    printer: &str,
+    paper_size: &str,
+    offset_mm: (f64, f64),
+) {
+    if let Some(entry) = offsets
+        .iter_mut()
+        .find(|o| o.printer == printer && o.paper_size == paper_size)
+    {
+        entry.offset_mm = offset_mm;
+    } else {
+        offsets.push(DuplexOffset {
+            printer: printer.to_string(),
+            paper_size: paper_size.to_string(),
+            offset_mm,
+        });
     }
 }
 
@@ -5181,6 +5427,9 @@ impl eframe::App for LumaZineApp {
     }
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        if self.session.duplex_offsets != self.duplex_offsets {
+            self.session.duplex_offsets.clone_from(&self.duplex_offsets);
+        }
         self.dev_shot_step(ctx);
         // One undo step per gesture (slider drag, frame drag, run of wheel steps).
         self.session
@@ -5938,6 +6187,11 @@ mod tests {
             screen_pixels_per_mm: Some(5.45),
             recent_fonts: vec!["Noto Serif".to_string()],
             recent_projects: vec![PathBuf::from("/z/a.lumazine")],
+            duplex_offsets: vec![DuplexOffset {
+                printer: "P900".to_string(),
+                paper_size: "A4".to_string(),
+                offset_mm: (0.4, -1.2),
+            }],
         };
         let json = serde_json::to_string(&s).expect("serialize settings");
         let back: UserSettings = serde_json::from_str(&json).expect("deserialize settings");
@@ -6233,6 +6487,17 @@ mod tests {
         let _ = ctx.run(input(), |ctx| app.render_ui(ctx));
         assert_eq!(app.status_message, "done");
         assert!(app.busy.is_none());
+    }
+
+    #[test]
+    fn a_measured_duplex_offset_replaces_the_one_of_the_same_printer_and_size() {
+        let mut offsets = Vec::new();
+        set_duplex_offset(&mut offsets, "P900", "A4", (1.0, 0.0));
+        set_duplex_offset(&mut offsets, "P900", "A3", (0.0, 2.0));
+        set_duplex_offset(&mut offsets, "P900", "A4", (0.4, -0.3));
+        assert_eq!(offsets.len(), 2);
+        assert_eq!(offsets[0].offset_mm, (0.4, -0.3));
+        assert_eq!(offsets[1].paper_size, "A3");
     }
 
     #[test]

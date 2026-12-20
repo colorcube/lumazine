@@ -21,14 +21,6 @@ pub(crate) static DE: &[(&str, &str)] = &[
         "Export all sheets as PNG…",
         "Alle Bögen als PNG exportieren…",
     ),
-    (
-        "🎯 Export duplex calibration sheet…",
-        "🎯 Duplex-Kalibrierungsblatt exportieren…",
-    ),
-    (
-        "Export duplex calibration sheet…",
-        "Duplex-Kalibrierungsblatt exportieren…",
-    ),
     ("Spread Editor", "Doppelseite"),
     ("Imposed Print Sheet", "Druckbogen-Vorschau"),
     ("Layout grid (12×12)", "Layout-Raster (12×12)"),
@@ -290,4 +282,97 @@ pub(crate) static DE: &[(&str, &str)] = &[
     ),
     (" (Cover)", " (Umschlag)"),
     ("New project created", "Neues Projekt erstellt"),
+    (
+        "Duplex calibration · side 1 (front)",
+        "Duplex-Kalibrierung · Seite 1 (Vorderseite)",
+    ),
+    (
+        "Duplex calibration · side 2 (back)",
+        "Duplex-Kalibrierung · Seite 2 (Rückseite)",
+    ),
+    (
+        "At the centre cross, read how far the red cross lies from the black one (ticks: 1 mm).",
+        "Am Mittelkreuz ablesen, wie weit das rote Kreuz neben dem schwarzen liegt (Striche: 1 mm).",
+    ),
+    (
+        "Red is right of black: reduce X by that much, left of it: increase X. Red is below black: reduce Y, above it: increase Y.",
+        "Rot rechts von Schwarz: X um so viel verringern, links davon: X erhöhen. Rot unter Schwarz: Y verringern, darüber: Y erhöhen.",
+    ),
+    (
+        "Duplex offset of this print: X {x} mm, Y {y} mm",
+        "Duplex-Versatz dieses Drucks: X {x} mm, Y {y} mm",
+    ),
+    (
+        "1. Print side 1 and let it dry.",
+        "1. Seite 1 drucken und trocknen lassen.",
+    ),
+    (
+        "2. Turn the sheet over as for the back sides and put it back in.",
+        "2. Das Blatt wie für die Rückseiten wenden und wieder einlegen.",
+    ),
+    ("3. Print side 2.", "3. Seite 2 drucken."),
+    (
+        "4. Hold the sheet against the light, read the offset at the centre cross and correct X / Y above. Repeat with a new sheet until the crosses meet.",
+        "4. Das Blatt gegen das Licht halten, den Versatz am Mittelkreuz ablesen und oben X / Y korrigieren. Mit einem neuen Blatt wiederholen, bis die Kreuze übereinanderliegen.",
+    ),
+    (
+        "Choose a printer for this paper in the Output tab.",
+        "Im Reiter Ausgabe einen Drucker für dieses Papier wählen.",
+    ),
+    ("Duplex calibration", "Duplex-Kalibrierung"),
+    ("Duplex calibration…", "Duplex-Kalibrierung…"),
+    (
+        "Enter the new offset under Settings → Duplex calibration and repeat with a new sheet until the crosses meet.",
+        "Den neuen Versatz unter Einstellungen → Duplex-Kalibrierung eintragen und mit einem neuen Blatt wiederholen, bis die Kreuze übereinanderliegen.",
+    ),
+    ("Export error", "Exportfehler"),
+    ("Paper:", "Papier:"),
+    ("Remove", "Entfernen"),
+    ("Saved offsets ({count})", "Gespeicherte Versätze ({count})"),
+    ("Saved to {dir}", "Gespeichert in {dir}"),
+    (
+        "Saves both sides as PNG files (inner paper).",
+        "Speichert beide Seiten als PNG-Dateien (Innenpapier).",
+    ),
+    ("Set in the Output tab.", "Einstellbar im Reiter Ausgabe."),
+    (
+        "Settings → Duplex calibration: print the calibration sheet and keep the offset per printer and paper size.",
+        "Einstellungen → Duplex-Kalibrierung: Kalibrierungsblatt drucken und den Versatz je Drucker und Papierformat speichern.",
+    ),
+    ("Steps", "Schritte"),
+    ("Turn over:", "Wenden:"),
+    (
+        "With manual duplex the back must land exactly on the front. Calibrate once per printer and paper size: the offset is kept in the settings and used by every zine printed on them.",
+        "Beim manuellen Duplex muss die Rückseite genau auf der Vorderseite liegen. Einmal je Drucker und Papierformat kalibrieren: Der Versatz wird in den Einstellungen gespeichert und gilt für jedes Zine, das darauf gedruckt wird.",
+    ),
+    ("🎯 Calibrate…", "🎯 Kalibrieren…"),
+    ("💾 Export as PNG…", "💾 Als PNG exportieren…"),
+    ("🖨 Print side 1", "🖨 Seite 1 drucken"),
+    ("🖨 Print side 2", "🖨 Seite 2 drucken"),
+    (
+        "Hold the sheet against the light with this side facing you, text upright.",
+        "Das Blatt gegen das Licht halten, diese Seite zu dir, Text aufrecht.",
+    ),
+    ("Let this side dry.", "Diese Seite trocknen lassen."),
+    (
+        "Seen through the paper, the arrow of side 1 must point the opposite way to this one – otherwise the sheet was turned over the wrong way.",
+        "Der durchscheinende Pfeil von Seite 1 muss in die Gegenrichtung zu diesem zeigen – sonst wurde das Blatt falsch gewendet.",
+    ),
+    (
+        "Seen through the paper, the arrow of side 1 must point the same way as this one – otherwise the sheet was turned over the wrong way.",
+        "Der durchscheinende Pfeil von Seite 1 muss in dieselbe Richtung wie dieser zeigen – sonst wurde das Blatt falsch gewendet.",
+    ),
+    (
+        "The arrow points to the top edge: it is printed first and comes out of the printer first.",
+        "Der Pfeil zeigt zur oberen Kante: Sie wird zuerst gedruckt und kommt zuerst aus dem Drucker.",
+    ),
+    ("Then print side 2 on it.", "Dann Seite 2 darauf drucken."),
+    (
+        "Turn the sheet over left to right: the edge the arrow points to goes into the printer first again.",
+        "Das Blatt von links nach rechts wenden: Die Kante, auf die der Pfeil zeigt, geht wieder zuerst in den Drucker.",
+    ),
+    (
+        "Turn the sheet over top to bottom: the edge the arrow points to goes into the printer last.",
+        "Das Blatt von oben nach unten wenden: Die Kante, auf die der Pfeil zeigt, geht jetzt zuletzt in den Drucker.",
+    ),
 ];

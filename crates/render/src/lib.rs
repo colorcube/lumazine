@@ -217,104 +217,376 @@ pub fn render_sheet_side_16bit(
     Ok(canvas)
 }
 
-/// Renders a manual duplex alignment calibration sheet (`is_back = false` for Pass 1, `true` for Pass 2).
-/// Printing front & back and holding the sheet to light reveals exact X/Y feed drift in millimeters.
+/// Texts printed on one side of the duplex calibration sheet, already translated.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CalibrationText {
+    /// First line, set larger and bold (e.g. "Duplex calibration · side 2 (back)").
+    pub heading: String,
+    /// Instructions below it, one paragraph each.
+    pub lines: Vec<String>,
+}
+
+/// One side of the manual duplex calibration sheet.
+#[derive(Debug, Clone, Copy)]
+pub struct CalibrationSide<'a> {
+    pub sheet_size_mm: SizeMm,
+    /// `false`: side 1 (front, black); `true`: side 2 (back, dark red).
+    pub is_back: bool,
+    /// Back side placement from [`lumazine_impose::back_side_placement`]: offset in the back's
+    /// reading orientation and 180° rotation for a long-edge flip; ignored on the front.
+    pub back_placement: ((f64, f64), bool),
+    pub text: &'a CalibrationText,
+}
+
+/// Outline stroke of the big side number and the arrow.
+const CALIBRATION_OUTLINE_MM: f64 = 0.6;
+
+/// Renders one side of the manual duplex calibration sheet.
+///
+/// Both sides carry the same five crosshairs with 1 mm ticks (corners and centre); held against
+/// the light, the red crosses of the back show how far the back lands from the front. A big
+/// outlined side number ("1" / "2") and an outlined arrow to the top edge show at a glance
+/// whether the stack was turned the right way: both arrows must point to the same edge. The
+/// back is placed exactly like the zine's back sides (offset, then 180° for a long-edge flip),
+/// so the offset measured on it is the one the zine needs.
 pub fn render_duplex_calibration_sheet_16bit(
-    sheet_size_mm: SizeMm,
-    is_back: bool,
-    duplex_offset_mm: (f64, f64),
+    side: CalibrationSide<'_>,
     target_dpi: u32,
 ) -> Result<ImageBuffer16, RenderError> {
-    let w_px = mm_to_dots(sheet_size_mm.width_mm, target_dpi).max(1) as u32;
-    let h_px = mm_to_dots(sheet_size_mm.height_mm, target_dpi).max(1) as u32;
+    let size = side.sheet_size_mm;
+    let (w, h) = (size.width_mm, size.height_mm);
+    let w_px = mm_to_dots(w, target_dpi).max(1) as u32;
+    let h_px = mm_to_dots(h, target_dpi).max(1) as u32;
     let mut canvas = ImageBuffer16::new_solid(w_px, h_px, Rgb16::WHITE)?;
 
-    let (dx, dy) = if is_back {
-        duplex_offset_mm
+    let ((dx, dy), rotate_180) = if side.is_back {
+        side.back_placement
     } else {
-        (0.0, 0.0)
+        ((0.0, 0.0), false)
     };
-    let color = if is_back {
-        Rgb8::new(180, 30, 30).to_rgb16() // dark red on back side for instant visual contrast
+    let color = if side.is_back {
+        Rgb8::new(240, 0, 0).to_rgb16() // clear red on the back (magenta + yellow, no black): tells the sides apart
     } else {
-        Rgb8::new(20, 20, 20).to_rgb16() // crisp black on front side
+        Rgb8::new(20, 20, 20).to_rgb16()
     };
 
+    // Crosshairs ±8 mm with 1 mm ticks, 20 mm from the corners and in the centre.
     let inset = 20.0;
-    let cx = sheet_size_mm.width_mm * 0.5 + dx;
-    let cy = sheet_size_mm.height_mm * 0.5 + dy;
     let targets = [
-        (inset + dx, inset + dy),
-        (sheet_size_mm.width_mm - inset + dx, inset + dy),
-        (inset + dx, sheet_size_mm.height_mm - inset + dy),
-        (
-            sheet_size_mm.width_mm - inset + dx,
-            sheet_size_mm.height_mm - inset + dy,
-        ),
-        (cx, cy),
+        (inset, inset),
+        (w - inset, inset),
+        (inset, h - inset),
+        (w - inset, h - inset),
+        (w * 0.5, h * 0.5),
     ];
-
     for (tx, ty) in targets {
-        // Crosshair ±8 mm
-        draw_mark_line_mm(
-            &mut canvas,
-            MarkLineMm {
-                x0_mm: tx - 8.0,
-                y0_mm: ty,
-                x1_mm: tx + 8.0,
-                y1_mm: ty,
-                is_fold_mark: false,
-            },
-            color,
-            target_dpi,
-        );
-        draw_mark_line_mm(
-            &mut canvas,
-            MarkLineMm {
-                x0_mm: tx,
-                y0_mm: ty - 8.0,
-                x1_mm: tx,
-                y1_mm: ty + 8.0,
-                is_fold_mark: false,
-            },
-            color,
-            target_dpi,
-        );
-        // 1 mm ruler ticks along +X and +Y for direct measurement
-        for step in -5i32..=5 {
-            if step == 0 {
-                continue;
-            }
-            let tick = if step % 5 == 0 { 2.5 } else { 1.2 };
-            let fstep = f64::from(step);
+        let (tx, ty) = (tx + dx, ty + dy);
+        let line = |canvas: &mut ImageBuffer16, x0, y0, x1, y1| {
             draw_mark_line_mm(
-                &mut canvas,
+                canvas,
                 MarkLineMm {
-                    x0_mm: tx + fstep,
-                    y0_mm: ty - tick,
-                    x1_mm: tx + fstep,
-                    y1_mm: ty + tick,
+                    x0_mm: x0,
+                    y0_mm: y0,
+                    x1_mm: x1,
+                    y1_mm: y1,
                     is_fold_mark: false,
                 },
                 color,
                 target_dpi,
             );
-            draw_mark_line_mm(
+        };
+        line(&mut canvas, tx - 8.0, ty, tx + 8.0, ty);
+        line(&mut canvas, tx, ty - 8.0, tx, ty + 8.0);
+        for step in -5i32..=5 {
+            if step == 0 {
+                continue;
+            }
+            let tick = if step % 5 == 0 { 2.5 } else { 1.2 };
+            let f = f64::from(step);
+            line(&mut canvas, tx + f, ty - tick, tx + f, ty + tick);
+            line(&mut canvas, tx - tick, ty + f, tx + tick, ty + f);
+        }
+    }
+
+    // Arrow to the top edge on the vertical centre line, between the top edge and the centre
+    // cross: on the centre line it stays there however the sheet is turned.
+    let cx = w * 0.5 + dx;
+    let tip_y = 10.0 + dy;
+    let base_y = h * 0.5 - 14.0 + dy;
+    let head = 18.0_f64.min((base_y - tip_y) * 0.6);
+    if head > 4.0 {
+        let half_head = head * 0.65;
+        let half_shaft = head * 0.22;
+        let neck = tip_y + head;
+        let outline = [
+            (cx, tip_y),
+            (cx + half_head, neck),
+            (cx + half_shaft, neck),
+            (cx + half_shaft, base_y),
+            (cx - half_shaft, base_y),
+            (cx - half_shaft, neck),
+            (cx - half_head, neck),
+            (cx, tip_y),
+        ];
+        for pair in outline.windows(2) {
+            stroke_segment_mm(
                 &mut canvas,
-                MarkLineMm {
-                    x0_mm: tx - tick,
-                    y0_mm: ty + fstep,
-                    x1_mm: tx + tick,
-                    y1_mm: ty + fstep,
-                    is_fold_mark: false,
-                },
+                pair[0],
+                pair[1],
+                CALIBRATION_OUTLINE_MM,
                 color,
                 target_dpi,
             );
         }
     }
 
+    // Landscape: big outlined side number left of the centre, instructions right of it.
+    // Portrait: the number in the upper half left of the arrow, instructions below the centre.
+    let portrait = h > w;
+    let number_box = if portrait {
+        RectMm {
+            x_mm: 30.0 + dx,
+            y_mm: 28.0 + dy,
+            width_mm: (w * 0.5 - 16.0 - 30.0).max(1.0),
+            height_mm: (h * 0.5 - 14.0 - 28.0).max(1.0),
+        }
+    } else {
+        RectMm {
+            x_mm: 30.0 + dx,
+            y_mm: 28.0 + dy,
+            width_mm: (w * 0.5 - 16.0 - 30.0).max(1.0),
+            height_mm: (h - 56.0).max(1.0),
+        }
+    };
+    let number_style = TextStyle {
+        weight: 700,
+        horizontal: AxisAlign::Center,
+        vertical: AxisAlign::Center,
+        line_spacing: 1.0,
+        ..TextStyle::default()
+    };
+    let number = if side.is_back { "2" } else { "1" };
+    draw_outlined_text(
+        &mut canvas,
+        number,
+        &number_style,
+        number_box,
+        CALIBRATION_OUTLINE_MM,
+        color,
+        target_dpi,
+    );
+
+    let (text_x, text_w, text_top) = if portrait {
+        (30.0 + dx, (w - 60.0).max(1.0), h * 0.5 + 16.0 + dy)
+    } else {
+        (
+            w * 0.5 + 16.0 + dx,
+            (w - 30.0 - (w * 0.5 + 16.0)).max(1.0),
+            30.0 + dy,
+        )
+    };
+    let heading_style = TextStyle {
+        size_pt: 12.0,
+        weight: 700,
+        ..TextStyle::default()
+    };
+    let body_style = TextStyle {
+        size_pt: 9.0,
+        paragraph_spacing: 0.5,
+        ..TextStyle::default()
+    };
+    let (_, heading_h) = lumaprint_text::measure(&side.text.heading, &heading_style, text_w as f32);
+    let mut y = text_top;
+    draw_plain_text(
+        &mut canvas,
+        &side.text.heading,
+        &heading_style,
+        RectMm {
+            x_mm: text_x,
+            y_mm: y,
+            width_mm: text_w,
+            height_mm: f64::from(heading_h) + 1.0,
+        },
+        color,
+        target_dpi,
+    );
+    y += f64::from(heading_h) + 4.0;
+    draw_plain_text(
+        &mut canvas,
+        &side.text.lines.join("\n"),
+        &body_style,
+        RectMm {
+            x_mm: text_x,
+            y_mm: y,
+            width_mm: text_w,
+            height_mm: (h - 28.0 + dy - y).max(1.0),
+        },
+        color,
+        target_dpi,
+    );
+
+    if rotate_180 {
+        rotate_buffer_180(&mut canvas);
+    }
     Ok(canvas)
+}
+
+/// The buffer turned 90° clockwise: the left edge becomes the top edge. LumaZine turns a sheet
+/// into the orientation of the printer's page itself, so it knows where everything lands
+/// (instead of leaving the turn to the CUPS filter).
+pub fn rotate_buffer_90_cw(buf: &ImageBuffer16) -> Result<ImageBuffer16, RenderError> {
+    let (w, h) = (buf.width as usize, buf.height as usize);
+    let mut out = ImageBuffer16::new_solid(buf.height, buf.width, Rgb16::WHITE)?;
+    for y in 0..h {
+        for x in 0..w {
+            // (x, y) → (h - 1 - y, x) in the turned buffer, which is h wide.
+            let src = (y * w + x) * 3;
+            let dst = (x * h + (h - 1 - y)) * 3;
+            out.data[dst..dst + 3].copy_from_slice(&buf.data[src..src + 3]);
+        }
+    }
+    Ok(out)
+}
+
+/// Draws a straight line of `width_mm` between two points (any direction).
+fn stroke_segment_mm(
+    canvas: &mut ImageBuffer16,
+    from: (f64, f64),
+    to: (f64, f64),
+    width_mm: f64,
+    color: Rgb16,
+    dpi: u32,
+) {
+    let px_per_mm = f64::from(dpi) / MM_PER_INCH;
+    let (x0, y0) = (from.0 * px_per_mm, from.1 * px_per_mm);
+    let (x1, y1) = (to.0 * px_per_mm, to.1 * px_per_mm);
+    let half = (width_mm * px_per_mm * 0.5).max(0.5);
+    let (vx, vy) = (x1 - x0, y1 - y0);
+    let len2 = (vx * vx + vy * vy).max(1e-9);
+    let min_x = (x0.min(x1) - half).floor().max(0.0) as i64;
+    let max_x = (x0.max(x1) + half)
+        .ceil()
+        .min(f64::from(canvas.width) - 1.0) as i64;
+    let min_y = (y0.min(y1) - half).floor().max(0.0) as i64;
+    let max_y = (y0.max(y1) + half)
+        .ceil()
+        .min(f64::from(canvas.height) - 1.0) as i64;
+    for py in min_y..=max_y {
+        for px in min_x..=max_x {
+            let (cx, cy) = (px as f64 + 0.5, py as f64 + 0.5);
+            let t = (((cx - x0) * vx + (cy - y0) * vy) / len2).clamp(0.0, 1.0);
+            let (ex, ey) = (cx - (x0 + t * vx), cy - (y0 + t * vy));
+            if ex * ex + ey * ey <= half * half {
+                canvas.set_pixel(px as u32, py as u32, color);
+            }
+        }
+    }
+}
+
+/// Text in `rect_mm` blended onto the canvas in `color` (anti-aliased).
+fn draw_plain_text(
+    canvas: &mut ImageBuffer16,
+    text: &str,
+    style: &TextStyle,
+    rect_mm: RectMm,
+    color: Rgb16,
+    dpi: u32,
+) {
+    let x0 = mm_to_dots(rect_mm.x_mm, dpi);
+    let y0 = mm_to_dots(rect_mm.y_mm, dpi);
+    let px_per_mm = (f64::from(dpi) / MM_PER_INCH) as f32;
+    let size_mm = (rect_mm.width_mm as f32, rect_mm.height_mm as f32);
+    lumaprint_text::rasterize(text, style, size_mm, px_per_mm, |x, y, alpha| {
+        let (px, py) = (x0 + x, y0 + y);
+        if px < 0 || py < 0 {
+            return;
+        }
+        if let Some(bg) = canvas.get_pixel(px as u32, py as u32) {
+            let inv = 1.0 - alpha;
+            let blend = |i: u16, b: u16| (f32::from(i) * alpha + f32::from(b) * inv).round() as u16;
+            canvas.set_pixel(
+                px as u32,
+                py as u32,
+                Rgb16::new(
+                    blend(color.r, bg.r),
+                    blend(color.g, bg.g),
+                    blend(color.b, bg.b),
+                ),
+            );
+        }
+    });
+}
+
+/// Text as large as fits in `rect_mm`, drawn only as an outline `stroke_mm` wide (the glyph
+/// shapes minus their inside shrunk by the stroke): big, but little ink and the crosses stay
+/// visible through it.
+fn draw_outlined_text(
+    canvas: &mut ImageBuffer16,
+    text: &str,
+    style: &TextStyle,
+    rect_mm: RectMm,
+    stroke_mm: f64,
+    color: Rgb16,
+    dpi: u32,
+) {
+    let px_per_mm = f64::from(dpi) / MM_PER_INCH;
+    let size_mm = (rect_mm.width_mm as f32, rect_mm.height_mm as f32);
+    let mut style = style.clone();
+    style.size_pt = lumaprint_text::fit_font_size(text, &style, size_mm);
+    let w = (rect_mm.width_mm * px_per_mm).ceil().max(1.0) as usize;
+    let h = (rect_mm.height_mm * px_per_mm).ceil().max(1.0) as usize;
+    let mut mask = vec![false; w * h];
+    lumaprint_text::rasterize(text, &style, size_mm, px_per_mm as f32, |x, y, alpha| {
+        if alpha >= 0.5 && (x as usize) < w && (y as usize) < h {
+            mask[y as usize * w + x as usize] = true;
+        }
+    });
+    let radius = (stroke_mm * px_per_mm).round().max(1.0) as usize;
+    let inside = erode(&erode(&mask, w, h, radius, true), w, h, radius, false);
+    let x0 = mm_to_dots(rect_mm.x_mm, dpi);
+    let y0 = mm_to_dots(rect_mm.y_mm, dpi);
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if mask[i] && !inside[i] {
+                let (px, py) = (x0 + x as i32, y0 + y as i32);
+                if px >= 0 && py >= 0 && (px as u32) < canvas.width && (py as u32) < canvas.height {
+                    canvas.set_pixel(px as u32, py as u32, color);
+                }
+            }
+        }
+    }
+}
+
+/// Erodes a `w × h` mask along one axis: a pixel stays set when all pixels within `radius`
+/// along rows (`horizontal`) or columns are set (outside the mask counts as unset). Two passes
+/// make a square erosion; a running count keeps it linear in the mask size.
+fn erode(mask: &[bool], w: usize, h: usize, radius: usize, horizontal: bool) -> Vec<bool> {
+    let (lines, len) = if horizontal { (h, w) } else { (w, h) };
+    let at = |line: usize, i: usize| {
+        if horizontal {
+            line * w + i
+        } else {
+            i * w + line
+        }
+    };
+    let window = 2 * radius + 1;
+    let mut out = vec![false; mask.len()];
+    for line in 0..lines {
+        // prefix[i] = set pixels among the first i of the line
+        let mut prefix = vec![0_usize; len + 1];
+        for i in 0..len {
+            prefix[i + 1] = prefix[i] + usize::from(mask[at(line, i)]);
+        }
+        for i in 0..len {
+            if i < radius || i + radius >= len {
+                continue;
+            }
+            let count = prefix[i + radius + 1] - prefix[i - radius];
+            out[at(line, i)] = count == window;
+        }
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1033,17 +1305,136 @@ mod tests {
         );
     }
 
+    fn calibration_side(is_back: bool, placement: ((f64, f64), bool), dpi: u32) -> ImageBuffer16 {
+        let text = CalibrationText {
+            heading: String::from("Duplex calibration"),
+            lines: vec![String::from("Hold against the light.")],
+        };
+        render_duplex_calibration_sheet_16bit(
+            CalibrationSide {
+                sheet_size_mm: SizeMm {
+                    width_mm: 297.0,
+                    height_mm: 210.0,
+                },
+                is_back,
+                back_placement: placement,
+                text: &text,
+            },
+            dpi,
+        )
+        .expect("calibration side")
+    }
+
+    fn is_inked(buf: &ImageBuffer16, x_mm: f64, y_mm: f64, dpi: u32) -> bool {
+        let px = buf
+            .get_pixel(mm_to_dots(x_mm, dpi) as u32, mm_to_dots(y_mm, dpi) as u32)
+            .expect("pixel");
+        px.r < 60000 || px.g < 60000
+    }
+
     #[test]
     fn renders_duplex_calibration_sheet_with_offset() {
-        let sz = SizeMm {
-            width_mm: 297.0,
-            height_mm: 210.0,
-        };
-        let front =
-            render_duplex_calibration_sheet_16bit(sz, false, (0.0, 0.0), 72).expect("front");
-        let back = render_duplex_calibration_sheet_16bit(sz, true, (2.0, -1.0), 72).expect("back");
-        assert_eq!(front.width, back.width);
-        assert_eq!(front.height, back.height);
+        let dpi = 72;
+        let front = calibration_side(false, ((0.0, 0.0), false), dpi);
+        let back = calibration_side(true, ((2.0, -1.0), false), dpi);
+        assert_eq!((front.width, front.height), (back.width, back.height));
         assert_ne!(front.data, back.data);
+        // The centre cross's horizontal arm: on the front at 105 mm, on the back 1 mm higher.
+        assert!(is_inked(&front, 148.5 + 6.0, 105.0, dpi));
+        assert!(is_inked(&back, 150.5 + 6.0, 104.0, dpi));
+        assert!(!is_inked(&back, 150.5 + 6.0, 107.0, dpi));
+    }
+
+    #[test]
+    fn the_side_number_is_an_outline_and_the_arrow_points_to_the_top() {
+        let dpi = 150;
+        let front = calibration_side(false, ((0.0, 0.0), false), dpi);
+        let inked_in = |x0: f64, x1: f64, y0: f64, y1: f64| {
+            let mut n = 0;
+            let mut total = 0;
+            let mut y = y0;
+            while y < y1 {
+                let mut x = x0;
+                while x < x1 {
+                    total += 1;
+                    n += usize::from(is_inked(&front, x, y, dpi));
+                    x += 0.5;
+                }
+                y += 0.5;
+            }
+            (n, total)
+        };
+        // The number box (left of the centre) has ink, but only a small part is inked.
+        let (n, total) = inked_in(30.0, 132.0, 28.0, 182.0);
+        assert!(n > 100, "no outline drawn ({n} of {total})");
+        assert!(n * 8 < total, "the number looks filled ({n} of {total})");
+        // The arrow tip sits near the top edge on the centre line, nothing near the bottom edge.
+        assert!(
+            (100..=140).any(|t| is_inked(&front, 148.5, f64::from(t) / 10.0, dpi)),
+            "no arrow tip at the top"
+        );
+        assert!(!(1900..=2000).any(|t| is_inked(&front, 148.5, f64::from(t) / 10.0, dpi)));
+    }
+
+    #[test]
+    fn turning_clockwise_puts_the_left_edge_on_top() {
+        let mut buf = ImageBuffer16::new_solid(3, 2, Rgb16::WHITE).expect("buf");
+        let red = Rgb8::new(200, 0, 0).to_rgb16();
+        buf.set_pixel(0, 1, red); // bottom left
+        let turned = rotate_buffer_90_cw(&buf).expect("turned");
+        assert_eq!((turned.width, turned.height), (2, 3));
+        // Bottom left goes to top left.
+        assert_eq!(turned.get_pixel(0, 0), Some(red));
+        assert_eq!(turned.get_pixel(1, 0), Some(Rgb16::WHITE));
+    }
+
+    #[test]
+    fn on_a_portrait_page_number_and_text_stand_upright() {
+        let text = CalibrationText {
+            heading: String::from("Duplex calibration"),
+            lines: vec![String::from("Hold against the light.")],
+        };
+        let dpi = 100;
+        let page = render_duplex_calibration_sheet_16bit(
+            CalibrationSide {
+                sheet_size_mm: SizeMm {
+                    width_mm: 210.0,
+                    height_mm: 297.0,
+                },
+                is_back: false,
+                back_placement: ((0.0, 0.0), false),
+                text: &text,
+            },
+            dpi,
+        )
+        .expect("page");
+        assert_eq!(page.width, mm_to_dots(210.0, dpi) as u32);
+        // The arrow tip near the top edge on the centre line.
+        assert!((100..=140).any(|t| is_inked(&page, 105.0, f64::from(t) / 10.0, dpi)));
+        // Instructions below the centre, the number above it.
+        let inked_rows = |y0: f64, y1: f64| {
+            let mut n = 0;
+            let mut y = y0;
+            while y < y1 {
+                let mut x = 30.0;
+                while x < 180.0 {
+                    n += usize::from(is_inked(&page, x, y, dpi));
+                    x += 0.5;
+                }
+                y += 0.5;
+            }
+            n
+        };
+        assert!(inked_rows(166.0, 180.0) > 20, "no text below the centre");
+        assert!(inked_rows(30.0, 130.0) > 100, "no number above the centre");
+    }
+
+    #[test]
+    fn a_long_edge_back_is_turned_like_the_zine_backs() {
+        let dpi = 72;
+        let back = calibration_side(true, ((0.0, 0.0), true), dpi);
+        // Turned 180°: the arrow tip is now at the bottom edge.
+        assert!((100..=140).any(|t| is_inked(&back, 148.5, 210.0 - f64::from(t) / 10.0, dpi)));
+        assert!(!(100..=140).any(|t| is_inked(&back, 148.5, f64::from(t) / 10.0, dpi)));
     }
 }

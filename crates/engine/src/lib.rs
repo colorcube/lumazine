@@ -18,27 +18,31 @@
 use lumaprint_cms::{CmsError, IccProfile};
 use lumaprint_codecs::{CodecError, load_image_file, save_png8_with_dpi};
 use lumaprint_cups::{
-    CupsError, CupsSpoolRequest, DriverColorControl, SystemPrinter, build_lp_command_args,
-    discover_system_printers, set_sheet_raster_options, submit_cups_job, verify_printer_reachable,
+    CupsError, CupsSpoolRequest, DriverColorControl, SystemPrinter, bordered_spool_crop,
+    build_lp_command_args, discover_system_printers, set_sheet_raster_options, submit_cups_job,
+    verify_printer_reachable,
 };
 use lumaprint_geom::FrameAlign;
+use lumaprint_i18n::tr;
 use lumazine_doc::{
     AssetId, BODY_TEXT_STYLE, DocError, GridRect, GutterRule, ImageFit, ImageSlot, MarkMode,
     PageMarginsMm, PaperProfile, SlotId, TextSlot, TextSlotFormat, TextSlotRole, TextStyleId,
     ZineGeometry, ZineProject,
 };
+use lumazine_doc::{DuplexFlip, DuplexOffset};
 use lumazine_grid::{
     BuiltinTemplate, GridError, PageSide, apply_page_template, apply_spread_template,
     is_gutter_crossing_allowed, move_vertical_divider, resize_image_slot_on_grid,
     resize_text_slot_on_grid, validate_grid_rect,
 };
 use lumazine_impose::{
-    ImposeError, PrintPassKind, SheetSide, build_print_passes, impose_saddle_stitch,
-    solve_sheet_side,
+    ImposeError, PrintPassKind, SheetSide, back_side_placement, build_print_passes,
+    impose_saddle_stitch, solve_sheet_side,
 };
 use lumazine_render::{
-    LoadedImageMap, RenderError, render_duplex_calibration_sheet_16bit, render_sheet_side_16bit,
-    render_spread_16bit, render_spread_16bit_with_options,
+    CalibrationSide, CalibrationText, LoadedImageMap, RenderError,
+    render_duplex_calibration_sheet_16bit, render_sheet_side_16bit, render_spread_16bit,
+    render_spread_16bit_with_options, rotate_buffer_90_cw,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -230,6 +234,8 @@ pub struct ZineSession {
     pub project: ZineProject,
     pub loaded_images: LoadedImageMap,
     pub printers: Vec<SystemPrinter>,
+    /// Measured duplex offsets per printer and paper size (from the app settings).
+    pub duplex_offsets: Vec<DuplexOffset>,
     undo_stack: Vec<ZineProject>,
     redo_stack: Vec<ZineProject>,
     /// The edit gesture in progress (see [`ZineSession::set_undo_gesture`]).
@@ -246,6 +252,7 @@ impl ZineSession {
             project,
             loaded_images: LoadedImageMap::new(),
             printers: Vec::new(),
+            duplex_offsets: Vec::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             undo_gesture: None,
@@ -644,9 +651,16 @@ impl ZineSession {
         let dpi = paper.render_dpi.max(150);
         let temp_dir = tempfile::tempdir().map_err(|e| EngineError::Io(e.to_string()))?;
         let mut results = Vec::with_capacity(pass.sheet_sides.len());
+        // The back sides move by the offset measured for this printer and paper size.
+        let mut project = self.project.clone();
+        let turn = self.turns_onto_page(paper);
+        let (px, py) = self.duplex_offset_for(paper);
+        // The offset is measured on the paper as it comes out of the printer; on a sheet that is
+        // turned clockwise onto the page, page x is sheet -y and page y is sheet x.
+        project.print_setup.duplex_offset_mm = if turn { (py, -px) } else { (px, py) };
 
         for side_pages in &pass.sheet_sides {
-            let solved = solve_sheet_side(&self.project, *side_pages)?;
+            let solved = solve_sheet_side(&project, *side_pages)?;
             let job_title = format!(
                 "{} - {:?} S{} (p{}/p{})",
                 self.project.title,
@@ -667,15 +681,19 @@ impl ZineSession {
                 results.push(format!("lp {}", args.join(" ")));
             } else {
                 let buf = render_sheet_side_16bit(
-                    &self.project,
+                    &project,
                     &solved,
                     &self.loaded_images,
                     icc.as_ref(),
                     dpi,
                     false,
                 )?;
-                let rgb8 = buf.to_rgb8_vec();
-                save_png8_with_dpi(buf.width, buf.height, &rgb8, dpi, &spool_path)?;
+                let buf = if turn {
+                    rotate_buffer_90_cw(&buf)?
+                } else {
+                    buf
+                };
+                save_spool_png(&buf, &req, dpi, &spool_path)?;
                 let job_id = submit_cups_job(&req, &spool_path)?;
                 results.push(job_id);
             }
@@ -684,7 +702,154 @@ impl ZineSession {
         Ok(results)
     }
 
-    /// Renders front and back duplex calibration target PNGs to `out_dir`.
+    /// Key of the measured duplex offset for `paper`: printer queue and PPD page size of the
+    /// sheet (or the sheet size in mm without a matching one).
+    #[must_use]
+    pub fn duplex_offset_key(&self, paper: &PaperProfile) -> (String, String) {
+        let size = self.sheet_page_size(paper).map_or_else(
+            || {
+                let s = self.project.geometry.sheet_size;
+                format!("{:.0}x{:.0}mm", s.width_mm, s.height_mm)
+            },
+            |(code, _)| code,
+        );
+        (paper.queue_name.clone(), size)
+    }
+
+    /// The duplex offset the back sides on `paper` move by: the one measured for its printer and
+    /// paper size, else the project's.
+    #[must_use]
+    pub fn duplex_offset_for(&self, paper: &PaperProfile) -> (f64, f64) {
+        let (printer, size) = self.duplex_offset_key(paper);
+        self.duplex_offsets
+            .iter()
+            .find(|o| o.printer == printer && o.paper_size == size)
+            .map_or(self.project.print_setup.duplex_offset_mm, |o| o.offset_mm)
+    }
+
+    /// The paper the calibration sheet is printed on: the cover paper or the inner paper.
+    fn calibration_paper(&self, cover: bool) -> &PaperProfile {
+        self.project.print_setup.paper_for_sheet(cover)
+    }
+
+    /// Whether the sheet's orientation differs from the printer page's (a landscape sheet on a
+    /// portrait page, as PPD page sizes are): LumaZine then turns it 90° clockwise before
+    /// printing. Without a known page size the page is taken as portrait.
+    #[must_use]
+    pub fn turns_onto_page(&self, paper: &PaperProfile) -> bool {
+        let sheet = self.project.geometry.sheet_size;
+        let page = self.sheet_page_size(paper).and_then(|(code, _)| {
+            self.printers
+                .iter()
+                .find(|p| p.queue_name == paper.queue_name)
+                .and_then(|p| p.capabilities.resolve_page_size_mm(&code))
+        });
+        let page_landscape = page.is_some_and(|p| p.width_mm > p.height_mm);
+        (sheet.width_mm > sheet.height_mm) != page_landscape
+    }
+
+    /// The printer page the calibration sheet is drawn on: the sheet in the page's orientation.
+    fn calibration_page(&self, paper: &PaperProfile) -> lumaprint_geom::SizeMm {
+        let sheet = self.project.geometry.sheet_size;
+        if self.turns_onto_page(paper) {
+            lumaprint_geom::SizeMm {
+                width_mm: sheet.height_mm,
+                height_mm: sheet.width_mm,
+            }
+        } else {
+            sheet
+        }
+    }
+
+    /// The instructions printed on one side of the duplex calibration sheet for the cover or
+    /// inner paper, in the UI language (English where no translation is registered, as in the
+    /// CLI). Everything refers to the paper as it comes out of the printer.
+    pub fn duplex_calibration_text(&self, is_back: bool, cover: bool) -> CalibrationText {
+        let paper = self.calibration_paper(cover);
+        let page = self.calibration_page(paper);
+        let turned = self.turns_onto_page(paper);
+        if is_back {
+            let (x, y) = self.duplex_offset_for(paper);
+            // Turned onto the page, the booklet's turn mirrors the page's up and down: the
+            // arrows of front and back point opposite ways when the sheet lies right.
+            let arrows = if turned {
+                tr!(
+                    "Seen through the paper, the arrow of side 1 must point the opposite way to this one – otherwise the sheet was turned over the wrong way."
+                )
+            } else {
+                tr!(
+                    "Seen through the paper, the arrow of side 1 must point the same way as this one – otherwise the sheet was turned over the wrong way."
+                )
+            };
+            CalibrationText {
+                heading: tr!("Duplex calibration · side 2 (back)").to_string(),
+                lines: vec![
+                    tr!("Hold the sheet against the light with this side facing you, text upright.").to_string(),
+                    arrows.to_string(),
+                    tr!("At the centre cross, read how far the red cross lies from the black one (ticks: 1 mm).").to_string(),
+                    tr!("Red is right of black: reduce X by that much, left of it: increase X. Red is below black: reduce Y, above it: increase Y.").to_string(),
+                    tr!(
+                        "Duplex offset of this print: X {x} mm, Y {y} mm",
+                        x = format!("{x:+.1}"),
+                        y = format!("{y:+.1}")
+                    ),
+                    tr!("Enter the new offset under Settings → Duplex calibration and repeat with a new sheet until the crosses meet.").to_string(),
+                ],
+            }
+        } else {
+            // Turning around the short edge of a portrait page (or the long edge of a landscape
+            // one) swaps top and bottom: the edge printed first now goes in last.
+            let top_over_bottom = match self.project.print_setup.duplex_flip {
+                DuplexFlip::ShortEdge => page.width_mm <= page.height_mm,
+                DuplexFlip::LongEdge => page.width_mm > page.height_mm,
+            };
+            let turn = if top_over_bottom {
+                tr!(
+                    "Turn the sheet over top to bottom: the edge the arrow points to goes into the printer last."
+                )
+            } else {
+                tr!(
+                    "Turn the sheet over left to right: the edge the arrow points to goes into the printer first again."
+                )
+            };
+            CalibrationText {
+                heading: tr!("Duplex calibration · side 1 (front)").to_string(),
+                lines: vec![
+                    tr!("The arrow points to the top edge: it is printed first and comes out of the printer first.").to_string(),
+                    tr!("Let this side dry.").to_string(),
+                    turn.to_string(),
+                    tr!("Then print side 2 on it.").to_string(),
+                ],
+            }
+        }
+    }
+
+    /// One side of the duplex calibration sheet for the cover or inner paper at `dpi`, drawn on
+    /// the printer page as it comes out of the printer (no further turn when printing). The
+    /// back moves by the offset of that paper's printer and size and turns 180° for a long-edge
+    /// flip, like the zine's backs.
+    pub fn render_duplex_calibration_side(
+        &self,
+        is_back: bool,
+        cover: bool,
+        dpi: u32,
+    ) -> Result<lumaprint_color::ImageBuffer16, EngineError> {
+        let paper = self.calibration_paper(cover);
+        let text = self.duplex_calibration_text(is_back, cover);
+        let mut setup = self.project.print_setup.clone();
+        setup.duplex_offset_mm = self.duplex_offset_for(paper);
+        Ok(render_duplex_calibration_sheet_16bit(
+            CalibrationSide {
+                sheet_size_mm: self.calibration_page(paper),
+                is_back,
+                back_placement: back_side_placement(&setup),
+                text: &text,
+            },
+            dpi,
+        )?)
+    }
+
+    /// Renders front and back duplex calibration target PNGs (for the inner paper) to `out_dir`.
     pub fn export_duplex_calibration_sheets(
         &self,
         out_dir: impl AsRef<Path>,
@@ -692,36 +857,84 @@ impl ZineSession {
     ) -> Result<(PathBuf, PathBuf), EngineError> {
         let dir = out_dir.as_ref();
         std::fs::create_dir_all(dir).map_err(|e| EngineError::Io(e.to_string()))?;
-        let front = render_duplex_calibration_sheet_16bit(
-            self.project.geometry.sheet_size,
-            false,
-            (0.0, 0.0),
-            dpi,
-        )?;
-        let back = render_duplex_calibration_sheet_16bit(
-            self.project.geometry.sheet_size,
-            true,
-            self.project.print_setup.duplex_offset_mm,
-            dpi,
-        )?;
         let front_path = dir.join("duplex_calibration_front.png");
         let back_path = dir.join("duplex_calibration_back.png");
-        save_png8_with_dpi(
-            front.width,
-            front.height,
-            &front.to_rgb8_vec(),
-            dpi,
-            &front_path,
-        )?;
-        save_png8_with_dpi(
-            back.width,
-            back.height,
-            &back.to_rgb8_vec(),
-            dpi,
-            &back_path,
-        )?;
+        for (is_back, path) in [(false, &front_path), (true, &back_path)] {
+            let buf = self.render_duplex_calibration_side(is_back, false, dpi)?;
+            save_png8_with_dpi(buf.width, buf.height, &buf.to_rgb8_vec(), dpi, path)?;
+        }
         Ok((front_path, back_path))
     }
+
+    /// Prints one side of the duplex calibration sheet on the cover or inner paper, through the
+    /// same print path and printer settings as the zine's sheets (no ICC transform: black and
+    /// red marks). With `dry_run`, returns the `lp` command instead of printing.
+    pub fn print_duplex_calibration(
+        &self,
+        is_back: bool,
+        cover: bool,
+        dry_run: bool,
+    ) -> Result<String, EngineError> {
+        let paper = self.calibration_paper(cover);
+        if paper.queue_name.trim().is_empty() && !dry_run {
+            return Err(EngineError::NoPrinterConfigured);
+        }
+        let dpi = paper.render_dpi.max(150);
+        let side = if is_back { 2 } else { 1 };
+        let req = self.build_cups_request(
+            paper,
+            format!("{} - duplex calibration side {side}", self.project.title),
+            dpi,
+        );
+        let temp_dir = tempfile::tempdir().map_err(|e| EngineError::Io(e.to_string()))?;
+        let spool_path = temp_dir
+            .path()
+            .join(format!("duplex_calibration_{side}.png"));
+        if dry_run {
+            return Ok(format!(
+                "lp {}",
+                build_lp_command_args(&req, &spool_path).join(" ")
+            ));
+        }
+        let known_uri = self
+            .printers
+            .iter()
+            .find(|p| p.queue_name == paper.queue_name)
+            .map(|p| p.device_uri.as_str());
+        verify_printer_reachable(&paper.queue_name, known_uri)?;
+        let buf = self.render_duplex_calibration_side(is_back, cover, dpi)?;
+        save_spool_png(&buf, &req, dpi, &spool_path)?;
+        Ok(submit_cups_job(&req, &spool_path)?)
+    }
+}
+
+/// Saves a whole rendered sheet as the PNG sent to CUPS. With a margin (not borderless) only the
+/// PPD's imageable area goes out, as in LumaPrint ([`bordered_spool_crop`]): the full sheet is
+/// larger, and CUPS would spread it over several pages and shift it by the margin.
+fn save_spool_png(
+    buf: &lumaprint_color::ImageBuffer16,
+    req: &CupsSpoolRequest,
+    dpi: u32,
+    path: &Path,
+) -> Result<(), EngineError> {
+    let crop = if req.extra_options.contains_key("ppi") && !req.borderless {
+        bordered_spool_crop(&req.page_size, buf.width, buf.height, dpi)
+    } else {
+        None
+    };
+    let rgb8 = buf.to_rgb8_vec();
+    match crop {
+        Some((x0, y0, w, h)) => {
+            let mut out = Vec::with_capacity(w as usize * h as usize * 3);
+            for y in y0..y0 + h {
+                let start = (y as usize * buf.width as usize + x0 as usize) * 3;
+                out.extend_from_slice(&rgb8[start..start + w as usize * 3]);
+            }
+            save_png8_with_dpi(w, h, &out, dpi, path)?;
+        }
+        None => save_png8_with_dpi(buf.width, buf.height, &rgb8, dpi, path)?,
+    }
+    Ok(())
 }
 
 fn load_optional_icc(paper: &PaperProfile) -> Result<Option<IccProfile>, EngineError> {
@@ -1160,6 +1373,106 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With a margin only the PPD's imageable area goes to CUPS (as in LumaPrint); the whole A4
+    /// sheet would be larger and CUPS would spread it over several pages.
+    #[test]
+    fn bordered_sheets_are_sent_without_the_ppd_margin() {
+        let mut session = ZineSession::new(
+            ZineProject::new("Crop", ZineGeometry::default(), 8).expect("project"),
+        );
+        session.project.geometry.printer_margin_mm = 3.0;
+        let dpi = 72;
+        let paper = session.project.print_setup.inner_paper.clone();
+        let mut req = session.build_cups_request(&paper, String::from("t"), dpi);
+        req.page_size = String::from("A4");
+        assert!(!req.borderless);
+        let sheet = session
+            .render_duplex_calibration_side(false, false, dpi)
+            .expect("sheet");
+        let dir = tempfile::tempdir().expect("dir");
+        let path = dir.path().join("spool.png");
+        save_spool_png(&sheet, &req, dpi, &path).expect("save");
+        let sent = load_image_file(&path).expect("load").buffer;
+        let (short, long) = lumaprint_cups::ppd_max_imageable_dots("A4", dpi).expect("A4");
+        // The calibration sheet is drawn on the portrait page.
+        assert_eq!((sent.width, sent.height), (short, long));
+        assert!(sent.width < sheet.width && sent.height < sheet.height);
+
+        // Borderless: the whole sheet.
+        req.borderless = true;
+        save_spool_png(&sheet, &req, dpi, &path).expect("save");
+        let sent = load_image_file(&path).expect("load").buffer;
+        assert_eq!((sent.width, sent.height), (sheet.width, sheet.height));
+    }
+
+    /// The back sides use the offset measured for the paper's printer and size; without one,
+    /// the project's.
+    #[test]
+    fn the_duplex_offset_follows_printer_and_paper_size() {
+        let mut session = ZineSession::new(
+            ZineProject::new("Offsets", ZineGeometry::default(), 8).expect("project"),
+        );
+        session.project.print_setup.duplex_offset_mm = (0.5, 0.5);
+        let mut paper = session.project.print_setup.inner_paper.clone();
+        paper.queue_name = String::from("P900");
+        let (printer, size) = session.duplex_offset_key(&paper);
+        assert_eq!((printer.as_str(), size.as_str()), ("P900", "297x210mm"));
+        assert_eq!(session.duplex_offset_for(&paper), (0.5, 0.5));
+        session.duplex_offsets.push(DuplexOffset {
+            printer: String::from("P900"),
+            paper_size: String::from("297x210mm"),
+            offset_mm: (1.5, -0.7),
+        });
+        assert_eq!(session.duplex_offset_for(&paper), (1.5, -0.7));
+        paper.queue_name = String::from("Other");
+        assert_eq!(session.duplex_offset_for(&paper), (0.5, 0.5));
+    }
+
+    /// The calibration sheet is drawn on the portrait page, the zine sheet (A4 landscape) is
+    /// turned onto it clockwise when printing; with a long-edge flip both backs also turn 180°.
+    /// An offset measured on the page must move the zine back's spread exactly as it moves the
+    /// calibration back's centre cross, or the measured offset would be wrong for the zine.
+    #[test]
+    fn the_calibration_back_lands_like_the_zine_backs() {
+        let mut session = ZineSession::new(
+            ZineProject::new("Duplex", ZineGeometry::default(), 8).expect("project"),
+        );
+        session.project.print_setup.duplex_flip = DuplexFlip::LongEdge;
+        // Measured on the page: 3 mm to the right.
+        session.project.print_setup.duplex_offset_mm = (3.0, 0.0);
+        let paper = session.project.print_setup.inner_paper.clone();
+        assert!(session.turns_onto_page(&paper));
+
+        // The zine back as the print pass places it (offset turned into sheet coordinates).
+        let (px, py) = session.duplex_offset_for(&paper);
+        let mut project = session.project.clone();
+        project.print_setup.duplex_offset_mm = (py, -px);
+        let sheets = impose_saddle_stitch(8).expect("impose");
+        let zine_back = solve_sheet_side(&project, sheets[0].back).expect("back");
+        assert!(zine_back.rotate_180);
+        // Centre of the spread on the sheet; turned 180° on the sheet, then clockwise onto the
+        // page, its sheet y becomes the page x.
+        let centre_y = zine_back.left_trim_mm.y_mm + zine_back.left_trim_mm.height_mm * 0.5;
+        let page_x = centre_y;
+
+        let dpi = 100;
+        let back = session
+            .render_duplex_calibration_side(true, false, dpi)
+            .expect("calibration back");
+        assert_eq!(back.width, lumaprint_geom::mm_to_dots(210.0, dpi) as u32);
+        // The centre cross's vertical arm, 6 mm above the centre (clear of the arrow, which
+        // the 180° turn put into the lower half).
+        let y = lumaprint_geom::mm_to_dots(148.5 - 6.0, dpi) as u32;
+        // ±1 px: turning the buffer mirrors the rounding of the 1 px line.
+        let inked = |x_mm: f64| {
+            let x = lumaprint_geom::mm_to_dots(x_mm, dpi);
+            (x - 1..=x + 1).any(|x| back.get_pixel(x as u32, y).is_some_and(|px| px.g < 50000))
+        };
+        assert!((page_x - 102.0).abs() < 1e-6, "zine spread at {page_x}");
+        assert!(inked(page_x), "cross not where the zine's spread lands");
+        assert!(!inked(105.0 + 3.0), "offset applied the wrong way round");
+    }
 
     #[test]
     fn empty_frames_convert_between_image_and_text() {

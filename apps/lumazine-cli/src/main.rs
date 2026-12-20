@@ -82,6 +82,20 @@ enum Commands {
         #[arg(long, default_value_t = 360)]
         dpi: u32,
     },
+    /// Prints one side of the duplex calibration sheet on the inner paper (`--side 1` front,
+    /// `--side 2` back; `--cover` on the cover paper; or the exact `lp` command with `--dry-run`).
+    /// The back uses the project's duplex offset.
+    PrintCalibration {
+        file: PathBuf,
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=2))]
+        side: u8,
+        #[arg(long)]
+        cover: bool,
+        #[arg(long)]
+        printer: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Prints a specific manual duplex pass via CUPS (or prints the exact `lp` commands with `--dry-run`).
     Print {
         file: PathBuf,
@@ -288,6 +302,26 @@ fn run() -> Result<(), String> {
             println!("Exported calibration sheets:");
             println!("  Front: {}", front.display());
             println!("  Back:  {}", back.display());
+        }
+        Commands::PrintCalibration {
+            file,
+            side,
+            cover,
+            printer,
+            dry_run,
+        } => {
+            let mut session = ZineSession::open_file(&file).map_err(|e| e.to_string())?;
+            session.refresh_printers();
+            if let Some(q) = printer {
+                session.project.print_setup.inner_paper.queue_name = q.clone();
+                if let Some(ref mut cov) = session.project.print_setup.cover_paper {
+                    cov.queue_name = q;
+                }
+            }
+            let out = session
+                .print_duplex_calibration(side == 2, cover, dry_run)
+                .map_err(|e| e.to_string())?;
+            println!("{out}");
         }
         Commands::Print {
             file,

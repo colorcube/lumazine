@@ -31,7 +31,7 @@ LumaZine baut auf LumaPrint auf: Es nutzt LumaPrints Farbmanagement (LittleCMS 2
 - **Text mit Formatvorlagen:** Schriften und Schnitte des Systems, Größe oder *an Rahmen anpassen*, Ausrichtung, Farbe, Zeilen- und Absatzabstand; Vorlagen für alle Textboxen, jede Box darf abweichen.
 - **Bilder-Pool:** Fotos hinzufügen (auch per Drag & Drop), auf Rahmen legen, durch Ziehen tauschen, den Pool auf die Seiten verteilen.
 - **Ausschießen für Rückendrahtheftung:** Seitenzahl in Viererschritten, Bögen zentriert, Schnitt- und Falzmarken.
-- **Druck und Ausgabe:** Umschlag- und Innenpapier getrennt, jeweils mit eigenen CUPS-Druckereinstellungen (aus der PPD des Druckers), ICC-Profil und Rendering-Intent; geführte manuelle Duplex-Durchgänge mit Kalibrierungsblatt; Export aller Bögen als PNG.
+- **Druck und Ausgabe:** Umschlag- und Innenpapier getrennt, jeweils mit eigenen CUPS-Druckereinstellungen (aus der PPD des Druckers), ICC-Profil und Rendering-Intent; geführte manuelle Duplex-Durchgänge mit direkt gedrucktem Kalibrierungsblatt (große Umriss-Ziffern und Pfeile zeigen, ob das Blatt richtig gewendet wurde); Export aller Bögen als PNG.
 - **Softproof** mit Papierweiß-Simulation und Gamut-Warnung, Zoom in echter Größe.
 - **Desktop-App wie LumaPrint:** Deutsch und Englisch, KDE-Themes und -Schriften, Rückfrage bei ungespeicherten Änderungen, zuletzt geöffnete Projekte, Rückgängig / Wiederholen.
 
@@ -77,7 +77,7 @@ cargo run --release -p lumazine
 1. **Neues Zine:** *Datei → Neues Zine* legt ein 12-seitiges Zine mit 140 × 140 mm auf A4 quer an; die Maße stehen unter *Einstellungen → Format*.
 2. **Fotos hinzufügen:** *Hinzufügen* im Bilder-Pool (oder Dateien ins Fenster ziehen), dann auf die Rahmen ziehen oder *Bearbeiten → Pool auf Bögen verteilen*.
 3. **Gestalten:** Seitenlayouts unter *Layout* wählen, auf freier Fläche einen Rahmen aufziehen, Doppelklick in einen Rahmen für Text, in der Formatleiste eine Formatvorlage wählen.
-4. **Drucken:** unter *Ausgabe* Drucker, Papier und ICC-Profil für Innen- (und Umschlag-)Papier wählen, dann die Druckdurchgänge der Reihe nach starten; den Stapel wenden, wie es der Duplex-Assistent sagt.
+4. **Drucken:** unter *Ausgabe* Drucker, Papier und ICC-Profil für Innen- (und Umschlag-)Papier wählen. Einmal je Drucker und Papierformat den Duplex-Versatz unter *Einstellungen → Duplex-Kalibrierung…* bestimmen: Seite 1 drucken, Blatt wenden, Seite 2 drucken, gegen das Licht halten und den abgelesenen Versatz eintragen; er wird je Drucker und Papierformat gespeichert. Dann die Druckdurchgänge der Reihe nach starten; den Stapel wenden, wie es der Duplex-Assistent sagt.
 
 ### 4. Kommandozeile (`lumazine-cli`)
 
@@ -87,6 +87,7 @@ lumazine-cli validate zine.lumazine          # Geometrie, Marken, Bund-Regel, Fo
 lumazine-cli impose zine.lumazine            # Ausschießtabelle und Duplex-Durchgänge
 lumazine-cli render-sheets zine.lumazine --out-dir boegen/
 lumazine-cli export-calibration zine.lumazine --out-dir kalibrierung/
+lumazine-cli print-calibration zine.lumazine --side 1   # Duplex-Kalibrierungsblatt, danach --side 2 (--cover: Umschlagpapier)
 lumazine-cli print zine.lumazine --pass inner-fronts --dry-run   # zeigt die lp-Befehle
 ```
 

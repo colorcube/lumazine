@@ -10,5 +10,8 @@ First public, experimental version.
 - Saddle-stitch imposition, crop and fold marks.
 - Cover and inner paper with their own printer settings from the PPD, ICC profile and rendering intent; guided manual duplex print passes with a calibration sheet; PNG export.
 - Soft proof, zoom in real size, English and German, KDE themes, unsaved-changes question, recent projects.
-- `lumazine-cli`: new, validate, impose, render-sheets, export-calibration, print.
+- *Settings → Duplex calibration…* prints the calibration sheet directly (or `lumazine-cli print-calibration`): the sheet is laid out on the paper as it comes out of the printer (portrait A4 for an A4 landscape zine sheet): a big outlined side number, an arrow to the edge printed first and the instructions – how to turn the sheet over and how to read the offset – all upright, and the back lands like the zine's backs (also with a long-edge flip). The measured offset is kept in the settings per printer and paper size and can be edited there.
+- LumaZine turns a sheet into the orientation of the printer's page itself (90° clockwise) instead of leaving it to the CUPS filter, so it knows where everything lands; the duplex offset is measured and entered on the paper as printed.
+- Sheets printed with a margin go to CUPS cut to the PPD's imageable area, as in LumaPrint; the whole sheet was spread over several pages and shifted by the margin.
+- `lumazine-cli`: new, validate, impose, render-sheets, export-calibration, print-calibration, print.
 - Desktop entry, AppStream metainfo, `.lumazine` file type, `.deb` / `.rpm` / `.tar.gz` packages.
