@@ -35,18 +35,18 @@ use lumaprint_text::TextCursor;
 use lumaprint_ui_kit::{
     CanvasView, DockGeometry, DockInfo, DockLayout, DockOutput, DockPanel, DockSide,
     FilmstripPosition, IMAGE_ACTION_STRIP_HEIGHT, ImageAction, ImageActionState, ImageSection,
-    MenuItem, PAGE_CARD_SPACING, PageCard, PageListPosition, PoolAction, PoolConfig, PoolEntry,
-    ResizeHandle, SELECTION_COLOR, SELECTION_HANDLE_FILL, ScreenScale, TextBoxOnScreen, TextFormat,
-    add_length_drag, add_length_slider, bar_group, bottom_dock, build_thumbnail_color_image,
-    card_frame, dock_section, draw_dashed_line, draw_dashed_rect, draw_frame_guide,
-    draw_resize_handles, draw_selection_frame, draw_sheet_rulers, fmt_mm, frame_align_controls,
-    frame_align_menu, hit_test_resize_handles, image_action_strip, image_action_strip_frame,
-    image_pool, image_section_controls, left_dock, menu_check, menu_entry, menu_heading,
-    menu_radio, menu_style, menu_sub, page_card_size, page_card_thumb_rect, paint_add_card,
-    paint_page_card, paint_text_cursor, right_dock_header, rulers_toggle,
-    screen_calibration_window, slot_guides_toggle, softproof_menu_entries, softproof_toolbar,
-    sync_wayland_display_space, text_box_keyboard, text_box_pointer, text_format_bar,
-    text_format_grid_rows, undo_redo_button, zoom_combo, zoom_menu_entries,
+    MenuItem, Notices, PAGE_CARD_SPACING, PageCard, PageListPosition, PoolAction, PoolConfig,
+    PoolEntry, ResizeHandle, SELECTION_COLOR, SELECTION_HANDLE_FILL, ScreenScale, TextBoxOnScreen,
+    TextFormat, add_length_drag, add_length_slider, bar_group, bottom_dock,
+    build_thumbnail_color_image, card_frame, dock_section, draw_dashed_line, draw_dashed_rect,
+    draw_frame_guide, draw_resize_handles, draw_selection_frame, draw_sheet_rulers, fmt_mm,
+    frame_align_controls, frame_align_menu, hit_test_resize_handles, image_action_strip,
+    image_action_strip_frame, image_pool, image_section_controls, left_dock, menu_check,
+    menu_entry, menu_heading, menu_radio, menu_style, menu_sub, notices_overlay, page_card_size,
+    page_card_thumb_rect, paint_add_card, paint_page_card, paint_text_cursor, right_dock_header,
+    rulers_toggle, screen_calibration_window, slot_guides_toggle, softproof_menu_entries,
+    softproof_toolbar, sync_wayland_display_space, text_box_keyboard, text_box_pointer,
+    text_format_bar, text_format_grid_rows, undo_redo_button, zoom_combo, zoom_menu_entries,
 };
 pub use lumaprint_ui_kit::{
     KdeTypography, ThemeKind, Tokens, apply_theme_and_typography, install_kde_system_fonts,
@@ -303,6 +303,8 @@ pub struct LumaZineApp {
     pub dock: DockLayout,
     /// Central canvas area of the last frame (for the dock drop zones).
     last_canvas_area: Rect,
+    /// The work area above the bottom dock: notices sit at its bottom centre.
+    notice_area: Rect,
 
     // Canvas & Editor state
     pub active_spread: usize,
@@ -317,7 +319,8 @@ pub struct LumaZineApp {
     pub show_rulers: bool,
     pub pool_unused_only: bool,
     pub show_about_modal: bool,
-    pub status_message: String,
+    /// Messages over the bottom centre of the work area (saved, imported, errors).
+    pub notices: Notices,
     /// Result of the last print pass (shown below the print buttons): text, failed.
     print_status: Option<(String, bool)>,
 
@@ -499,6 +502,7 @@ impl LumaZineApp {
             preview_dpi: PREVIEW_DPI_STEPS[0],
             dock: saved.dock_layout(),
             last_canvas_area: Rect::NOTHING,
+            notice_area: Rect::NOTHING,
             active_spread: 0,
             active_page_side: PageSide::Right,
             selected_pool_asset: None,
@@ -511,7 +515,7 @@ impl LumaZineApp {
             show_rulers: true,
             pool_unused_only: false,
             show_about_modal: false,
-            status_message: String::new(),
+            notices: Notices::default(),
             print_status: None,
             active_drag: None,
             grid_drag: None,
@@ -584,10 +588,13 @@ impl LumaZineApp {
                 self.spread_thumbs_dirty = true;
                 self.mark_saved();
                 self.remember_recent_project(&path);
-                self.status_message = format!("Loaded {}", path.display());
             }
             Err(e) => {
-                self.status_message = format!("Error: {e}");
+                self.notices.error(tr!(
+                    "Could not open {file}: {error}",
+                    file = path.display(),
+                    error = e
+                ));
             }
         }
     }
@@ -678,9 +685,7 @@ impl LumaZineApp {
                 self.mark_all_previews_dirty();
                 self.clamp_indices();
             }
-            Err(e) => {
-                self.status_message = format!("Error: {e}");
-            }
+            Err(e) => self.notices.error(e.to_string()),
         }
     }
 
@@ -718,7 +723,6 @@ impl LumaZineApp {
         self.spread_thumb_textures.clear();
         self.mark_all_previews_dirty();
         self.mark_saved();
-        self.status_message = tr!("New project created").to_string();
     }
 
     /// The current project counts as saved (no question before it is replaced).
@@ -894,9 +898,14 @@ impl LumaZineApp {
                     self.project_path = Some(path.clone());
                     self.mark_saved();
                     self.remember_recent_project(&path);
-                    self.status_message = format!("Saved {}", path.display());
+                    self.notices.info(tr!(
+                        "Saved {file}",
+                        file = path.file_name().unwrap_or_default().to_string_lossy()
+                    ));
                 }
-                Err(e) => self.status_message = format!("Save error: {e}"),
+                Err(e) => self
+                    .notices
+                    .error(tr!("Could not save: {error}", error = e)),
             }
         }
     }
@@ -906,13 +915,28 @@ impl LumaZineApp {
             .add_filter("Images", &["tif", "tiff", "png", "jpg", "jpeg"])
             .pick_files()
         {
-            self.run_busy(move |app| {
-                for f in files {
-                    let _ = app.session.import_photo(&f);
-                }
-                app.mark_all_previews_dirty();
-            });
+            self.run_busy(move |app| app.import_photos(files));
         }
+    }
+
+    /// Adds photos to the pool and reports how many came in and which failed.
+    fn import_photos(&mut self, files: Vec<PathBuf>) {
+        let mut imported = 0;
+        for f in files {
+            match self.session.import_photo(&f) {
+                Ok(_) => imported += 1,
+                Err(e) => self.notices.error(tr!(
+                    "Could not import {file}: {error}",
+                    file = f.file_name().unwrap_or_default().to_string_lossy(),
+                    error = e
+                )),
+            }
+        }
+        if imported > 0 {
+            self.notices
+                .info(tr!("{count} image(s) imported.", count = imported));
+        }
+        self.mark_all_previews_dirty();
     }
 
     fn place_pool_asset_on_spread(&mut self, spread_index: usize, asset_id: AssetId) {
@@ -1201,16 +1225,7 @@ impl LumaZineApp {
             self.request(DiscardAction::OpenPath(p));
         }
         if !photos.is_empty() {
-            self.run_busy(move |app| {
-                for p in photos {
-                    if let Err(e) = app.session.import_photo(&p) {
-                        app.status_message = format!("Import error: {e}");
-                    } else {
-                        app.status_message = format!("Imported {}", p.display());
-                    }
-                }
-                app.mark_all_previews_dirty();
-            });
+            self.run_busy(move |app| app.import_photos(photos));
         }
 
         self.ensure_preview_texture(ctx);
@@ -1238,6 +1253,18 @@ impl LumaZineApp {
             self.draw_about_modal(ctx);
         }
         self.draw_discard_dialog(ctx);
+        if self
+            .dev_shot
+            .as_ref()
+            .is_some_and(|s| s.scene != DevShotScene::Notices)
+        {
+            self.notices.clear();
+        }
+        let area = self.notice_area;
+        if area.is_positive() {
+            let t = self.tokens;
+            notices_overlay(ctx, &t, area, &mut self.notices);
+        }
         self.handle_close_and_title(ctx);
         if self.busy.is_some() {
             ctx.set_cursor_icon(egui::CursorIcon::Wait);
@@ -1824,12 +1851,13 @@ impl LumaZineApp {
                         {
                             self.run_busy(move |app| {
                                 match app.session.render_all_sheets_to_dir(&dir, 360) {
-                                    Ok(files) => {
-                                        app.status_message =
-                                            format!("Exported {} sheet PNG(s)", files.len());
-                                    }
+                                    Ok(files) => app.notices.info(tr!(
+                                        "{count} sheet(s) exported to {dir}.",
+                                        count = files.len(),
+                                        dir = dir.display()
+                                    )),
                                     Err(e) => {
-                                        app.status_message = format!("Export error: {e}");
+                                        app.notices.error(tr!("Export error: {error}", error = e))
                                     }
                                 }
                             });
@@ -2598,6 +2626,7 @@ impl LumaZineApp {
                 // Bottom dock inside the canvas area (sheet list and/or pool below the sheet)
                 self.draw_bottom_dock_panel(ctx, Some(ui));
                 self.last_canvas_area = ui.max_rect();
+                self.notice_area = ui.available_rect_before_wrap();
                 if self.canvas_mode == CanvasMode::SpreadEditor {
                     // Image action strip, set off from the canvas like in LumaPrint
                     egui::TopBottomPanel::top("canvas_top_icon_action_strip")
@@ -5260,6 +5289,8 @@ pub enum DevShotScene {
     Menu(usize),
     /// The *Duplex calibration* dialog open.
     Calibration,
+    /// An information and an error notice over the work area.
+    Notices,
 }
 
 struct DevShot {
@@ -5336,6 +5367,17 @@ impl LumaZineApp {
                 }
                 DevShotScene::Output => self.settings_tab = SettingsTab::Output,
                 DevShotScene::Calibration => self.show_duplex_calibration = true,
+                DevShotScene::Notices => {
+                    if self.notices.items().is_empty() {
+                        self.notices
+                            .info(tr!("Saved {file}", file = "zine.lumazine"));
+                        self.notices.error(tr!(
+                            "Could not import {file}: {error}",
+                            file = "IMG_0042.tif",
+                            error = "unsupported TIFF compression"
+                        ));
+                    }
+                }
                 DevShotScene::Menu(_) => {}
                 DevShotScene::Styles => {
                     self.settings_tab = SettingsTab::Layout;
@@ -6476,16 +6518,19 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1520.0, 960.0))),
             ..Default::default()
         };
-        app.run_busy(|app| app.status_message = String::from("done"));
+        app.run_busy(|app| app.notices.info("done"));
         let mut cursors = Vec::new();
         for _ in 0..2 {
             let out = ctx.run(input(), |ctx| app.render_ui(ctx));
             cursors.push(out.platform_output.cursor_icon);
-            assert_ne!(app.status_message, "done", "not before the cursor showed");
+            assert!(
+                app.notices.items().is_empty(),
+                "not before the cursor showed"
+            );
         }
         assert!(cursors.iter().all(|c| *c == egui::CursorIcon::Wait));
         let _ = ctx.run(input(), |ctx| app.render_ui(ctx));
-        assert_eq!(app.status_message, "done");
+        assert_eq!(app.notices.items()[0].text, "done");
         assert!(app.busy.is_none());
     }
 

@@ -108,7 +108,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 `Cargo.lock` may then name the local checkout; CI and releases build without `--locked` and resolve LumaPrint from GitHub.
 
-**Screenshots for checking the UI:** `lumazine --screenshot text|textpanel|menu-file|menu-view|menu-edit|menu-settings|image|layouts|styles|output file.ppm [photo]` shows the cover with an edited text box (`textpanel`: with the *Aa…* panel open; `menu-…`: with a menu open) or a selected image frame (with `photo` in it; `layouts` with the *Layout* tab, `styles` with a format style chosen, `output` with the *Output* tab), saves the window as PPM and quits.
+**Screenshots for checking the UI:** `lumazine --screenshot text|textpanel|menu-file|menu-view|menu-edit|menu-settings|image|layouts|styles|output|calibration|notices file.ppm [photo]` shows the cover with an edited text box (`textpanel`: with the *Aa…* panel open; `menu-…`: with a menu open) or a selected image frame (with `photo` in it; `layouts` with the *Layout* tab, `styles` with a format style chosen, `output` with the *Output* tab, `calibration` with the duplex calibration dialog, `notices` with an information and an error notice), saves the window as PPM and quits.
 
 **Architecture (`L0 → L6`):**
 

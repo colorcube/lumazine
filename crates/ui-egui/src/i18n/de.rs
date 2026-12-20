@@ -267,7 +267,6 @@ pub(crate) static DE: &[(&str, &str)] = &[
         "End-to-end 16-bit pipeline (LittleCMS 2, CUPS) — shared with LumaPrint.",
         "Durchgängige 16-Bit-Pipeline (LittleCMS 2, CUPS) — geteilt mit LumaPrint.",
     ),
-    ("Close", "Schließen"),
     (
         "{sheet_count} sheets ({side_count} printed sides):",
         "{sheet_count} Blätter ({side_count} Druckseiten):",
@@ -281,7 +280,6 @@ pub(crate) static DE: &[(&str, &str)] = &[
         "Blatt {sheet}{cover} · {side}: S. {left} | S. {right}",
     ),
     (" (Cover)", " (Umschlag)"),
-    ("New project created", "Neues Projekt erstellt"),
     (
         "Duplex calibration · side 1 (front)",
         "Duplex-Kalibrierung · Seite 1 (Vorderseite)",
@@ -374,5 +372,23 @@ pub(crate) static DE: &[(&str, &str)] = &[
     (
         "Turn the sheet over top to bottom: the edge the arrow points to goes into the printer last.",
         "Das Blatt von oben nach unten wenden: Die Kante, auf die der Pfeil zeigt, geht jetzt zuletzt in den Drucker.",
+    ),
+    (
+        "Could not import {file}: {error}",
+        "{file} konnte nicht importiert werden: {error}",
+    ),
+    (
+        "Could not open {file}: {error}",
+        "{file} konnte nicht geöffnet werden: {error}",
+    ),
+    (
+        "Could not save: {error}",
+        "Speichern fehlgeschlagen: {error}",
+    ),
+    ("Saved {file}", "{file} gespeichert"),
+    ("{count} image(s) imported.", "{count} Bild(er) importiert."),
+    (
+        "{count} sheet(s) exported to {dir}.",
+        "{count} Bogen/Bögen nach {dir} exportiert.",
     ),
 ];
