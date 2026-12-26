@@ -56,7 +56,16 @@ mod tests {
     fn tr_follows_the_shared_language_setting() {
         register();
         lumaprint_i18n::set_language(Language::German);
-        assert_eq!(tr!("Sheet"), "Blatt");
+        assert_eq!(
+            tr!(
+                "Sheet {sheet}{side} ({left}|{right})",
+                sheet = 2,
+                side = "V",
+                left = 5,
+                right = 8
+            ),
+            "Blatt 2V (5|8)"
+        );
         assert_eq!(
             tr!(
                 "{sheet_count} sheets ({side_count} printed sides):",
@@ -66,6 +75,15 @@ mod tests {
             "3 Blätter (6 Druckseiten):"
         );
         lumaprint_i18n::set_language(Language::English);
-        assert_eq!(tr!("Sheet"), "Sheet");
+        assert_eq!(
+            tr!(
+                "Sheet {sheet}{side} ({left}|{right})",
+                sheet = 2,
+                side = "F",
+                left = 5,
+                right = 8
+            ),
+            "Sheet 2F (5|8)"
+        );
     }
 }

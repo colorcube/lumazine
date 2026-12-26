@@ -2687,13 +2687,12 @@ impl LumaZineApp {
                                                         SheetSide::Front => (tr!("F"), tr!("Front")),
                                                         SheetSide::Back => (tr!("B"), tr!("Back")),
                                                     };
-                                                    let lbl = format!(
-                                                        "{} {}{} ({}|{})",
-                                                        tr!("Sheet"),
-                                                        sheet.sheet_index + 1,
-                                                        side_short,
-                                                        sp.left_page,
-                                                        sp.right_page
+                                                    let lbl = tr!(
+                                                        "Sheet {sheet}{side} ({left}|{right})",
+                                                        sheet = sheet.sheet_index + 1,
+                                                        side = side_short,
+                                                        left = sp.left_page,
+                                                        right = sp.right_page
                                                     );
                                                     let tip = tr!(
                                                         "Sheet {sheet}{cover} · {side}: p. {left} | p. {right}",

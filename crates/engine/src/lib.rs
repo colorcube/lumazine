@@ -600,6 +600,8 @@ impl ZineSession {
                 |c| c.resolution_option_key.clone(),
             ),
             borderless: self.project.geometry.printer_margin_mm <= 0.01,
+            // The driver's borderless option (e.g. Gutenprint's `StpFullBleed`), as LumaPrint sends it.
+            borderless_option_key: caps.and_then(|c| c.borderless_option_key.clone()),
             app_manages_color,
             driver_color_control,
             user_media_id: paper.user_media_id,
