@@ -155,8 +155,6 @@ struct UserSettings {
     ui_theme: Option<String>,
     #[serde(default = "default_ui_scale")]
     ui_scale: f32,
-    #[serde(default)]
-    lang: Option<String>,
     /// Dock placement and open state (same meaning as in LumaPrint).
     #[serde(default)]
     pool_position: FilmstripPosition,
@@ -193,7 +191,6 @@ impl Default for UserSettings {
             grid_view_style: GridViewStyle::Blocks,
             ui_theme: None,
             ui_scale: 1.0,
-            lang: None,
             pool_position: FilmstripPosition::default(),
             page_list_position: PageListPosition::default(),
             left_dock_collapsed: false,
@@ -273,7 +270,6 @@ pub struct LumaZineApp {
     pub session: ZineSession,
     pub project_path: Option<PathBuf>,
     pub lang: Language,
-    pub lang_override: Option<Language>,
     pub theme_kind: ThemeKind,
     pub tokens: Tokens,
     pub kde_typography: KdeTypography,
@@ -373,7 +369,7 @@ pub struct LumaZineApp {
     /// Window title as last sent.
     window_title: String,
     /// Titles of the menu bar (File, View, Edit, Settings, Help) as last drawn.
-    menu_title_rects: [Rect; 5],
+    menu_title_rects: [Rect; 7],
 }
 
 /// What replaces or closes the current project (asked first when it has unsaved changes).
@@ -450,13 +446,8 @@ impl LumaZineApp {
     pub fn new() -> Self {
         i18n::register();
         let saved = UserSettings::load();
-        let lang_override = saved.lang.as_deref().and_then(Language::from_code);
-        let lang = if let Some(l) = lang_override {
-            set_language(l);
-            l
-        } else {
-            Self::init_language()
-        };
+        // The language follows the system (as in LumaPrint, no language menu).
+        let lang = Self::init_language();
         let default_image_fit = saved.default_image_fit;
         let grid_view_style = saved.grid_view_style;
         let mut project = build_starter_project();
@@ -483,7 +474,6 @@ impl LumaZineApp {
             session,
             project_path: None,
             lang,
-            lang_override,
             theme_kind,
             tokens,
             kde_typography: KdeTypography::default(),
@@ -546,7 +536,7 @@ impl LumaZineApp {
             recent_projects: saved.recent_projects.clone(),
             busy: None,
             window_title: String::new(),
-            menu_title_rects: [Rect::NOTHING; 5],
+            menu_title_rects: [Rect::NOTHING; 7],
         }
     }
 
@@ -556,7 +546,6 @@ impl LumaZineApp {
             grid_view_style: self.grid_view_style,
             ui_theme: Some(self.theme_kind.settings_key()),
             ui_scale: self.ui_scale,
-            lang: self.lang_override.map(|l| l.code().to_string()),
             pool_position: self.dock.pool,
             page_list_position: self.dock.page_list,
             left_dock_collapsed: self.dock.left_collapsed,
@@ -1006,6 +995,8 @@ impl LumaZineApp {
         let mut trigger_open = false;
         let mut trigger_new = false;
         let mut trigger_quit = false;
+        let mut trigger_print = false;
+        let mut trigger_export = false;
         let mut zoom_delta: f32 = 0.0;
         let mut zoom_reset = false;
         let mut delete_pressed = false;
@@ -1063,6 +1054,10 @@ impl LumaZineApp {
                 trigger_new = true;
             } else if !shift && i.key_pressed(Key::Q) {
                 trigger_quit = true;
+            } else if !shift && i.key_pressed(Key::P) {
+                trigger_print = true;
+            } else if !shift && i.key_pressed(Key::E) {
+                trigger_export = true;
             } else if !shift && i.key_pressed(Key::Num1) {
                 self.canvas_mode = CanvasMode::SpreadEditor;
                 self.preview_dirty = true;
@@ -1104,24 +1099,14 @@ impl LumaZineApp {
             self.view.zoom_out();
         }
 
-        // Delete: first the photo, then the empty frame itself.
-        if delete_pressed
-            && !ctx.wants_keyboard_input()
-            && let Some(slot_id) = self.selected_image_slot
-        {
-            if self.is_empty_image_slot(slot_id) {
-                self.run_cmd(ZineCommand::RemoveSlot {
-                    spread_index: self.active_spread,
-                    slot_id,
-                });
-                self.selected_image_slot = None;
-            } else {
-                self.run_cmd(ZineCommand::AssignPhoto {
-                    spread_index: self.active_spread,
-                    slot_id,
-                    asset_id: None,
-                });
-            }
+        if delete_pressed && !ctx.wants_keyboard_input() {
+            self.delete_selection();
+        }
+        if trigger_print {
+            self.show_print_settings();
+        }
+        if trigger_export {
+            self.action_export_sheets_dialog();
         }
         // Typing into a selected empty frame makes it a text frame.
         if self.canvas_mode == CanvasMode::SpreadEditor
@@ -1145,13 +1130,11 @@ impl LumaZineApp {
                 ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_))));
             }
         }
-        if trigger_undo && self.session.undo() {
-            self.mark_all_previews_dirty();
-            self.clamp_indices();
+        if trigger_undo {
+            self.undo();
         }
-        if trigger_redo && self.session.redo() {
-            self.mark_all_previews_dirty();
-            self.clamp_indices();
+        if trigger_redo {
+            self.redo();
         }
         if trigger_save {
             self.action_save_project(false);
@@ -1568,6 +1551,191 @@ impl LumaZineApp {
         Some((id, size))
     }
 
+    fn undo(&mut self) {
+        if self.session.undo() {
+            self.mark_all_previews_dirty();
+            self.clamp_indices();
+        }
+    }
+
+    fn redo(&mut self) {
+        if self.session.redo() {
+            self.mark_all_previews_dirty();
+            self.clamp_indices();
+        }
+    }
+
+    /// *Edit → Delete selection* (`Del`): first the photo of the selected frame, then the
+    /// empty frame itself.
+    fn delete_selection(&mut self) {
+        let Some(slot_id) = self.selected_image_slot else {
+            return;
+        };
+        if self.is_empty_image_slot(slot_id) {
+            self.run_cmd(ZineCommand::RemoveSlot {
+                spread_index: self.active_spread,
+                slot_id,
+            });
+            self.selected_image_slot = None;
+        } else {
+            self.run_cmd(ZineCommand::AssignPhoto {
+                spread_index: self.active_spread,
+                slot_id,
+                asset_id: None,
+            });
+        }
+    }
+
+    /// *File → Print…* (`Ctrl+P`): LumaZine prints in passes (cover, inner fronts and backs),
+    /// so this shows the *Output* tab with the print buttons.
+    fn show_print_settings(&mut self) {
+        self.settings_tab = SettingsTab::Output;
+        self.dock.right_collapsed = false;
+    }
+
+    /// *File → Export all sheets as PNG…* (`Ctrl+E`) and the button in the *Output* tab.
+    fn action_export_sheets_dialog(&mut self) {
+        let Some(dir) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        self.run_busy(
+            move |app| match app.session.render_all_sheets_to_dir(&dir, 360) {
+                Ok(files) => app.notices.info(tr!(
+                    "{count} sheet(s) exported to {dir}.",
+                    count = files.len(),
+                    dir = dir.display()
+                )),
+                Err(e) => app.notices.error(tr!("Export error: {error}", error = e)),
+            },
+        );
+    }
+
+    /// The selected frame on the active spread when it holds a photo.
+    fn selected_photo_slot(&self) -> Option<ImageSlot> {
+        let slot_id = self.selected_image_slot?;
+        self.session
+            .project
+            .spreads
+            .get(self.active_spread)
+            .and_then(|s| s.find_image_slot(slot_id))
+            .filter(|s| s.asset_id.is_some())
+            .cloned()
+    }
+
+    /// Shows the photo of `slot` with a new fit, section, rotation or flip.
+    fn set_slot_view(&mut self, slot: &ImageSlot, change: impl FnOnce(&mut ImageSlot)) {
+        let mut v = slot.clone();
+        change(&mut v);
+        self.run_cmd(ZineCommand::UpdateSlotCrop {
+            spread_index: self.active_spread,
+            slot_id: slot.id,
+            fit: v.fit,
+            pan_x: v.pan_x,
+            pan_y: v.pan_y,
+            zoom: v.zoom,
+            rotation_quarter_turns: v.rotation_quarter_turns,
+            flip_horizontal: v.flip_horizontal,
+            flip_vertical: v.flip_vertical,
+        });
+    }
+
+    /// The actions on the photo of a frame, as in LumaPrint's *Image* menu: the *Image* menu
+    /// (disabled without a selected frame holding a photo) and the frame's context menu.
+    fn image_menu_entries(&mut self, ui: &mut Ui, slot: Option<&ImageSlot>) {
+        let Some(slot) = slot else {
+            for label in [
+                tr!("Fit image"),
+                tr!("Fill area"),
+                tr!("Rotate 90° left"),
+                tr!("Rotate 90° right"),
+                tr!("Flip horizontally"),
+                tr!("Flip vertically"),
+                tr!("Remove image from this slot"),
+            ] {
+                ui.add_enabled(false, MenuItem::new(label));
+            }
+            return;
+        };
+        let reset = |v: &mut ImageSlot, fit: ImageFit| {
+            v.fit = fit;
+            v.pan_x = 0.0;
+            v.pan_y = 0.0;
+            v.zoom = 1.0;
+        };
+        if menu_radio(ui, slot.fit == ImageFit::Fit, tr!("Fit image"), "") {
+            self.set_slot_view(slot, |v| reset(v, ImageFit::Fit));
+        }
+        if menu_radio(ui, slot.fit == ImageFit::Fill, tr!("Fill area"), "") {
+            self.set_slot_view(slot, |v| reset(v, ImageFit::Fill));
+        }
+        if let Some(cmd) = self.draw_frame_align(ui, slot, true) {
+            self.run_cmd(cmd);
+        }
+        ui.separator();
+        if ui.add(MenuItem::new(tr!("Rotate 90° left"))).clicked() {
+            self.set_slot_view(slot, |v| {
+                v.rotation_quarter_turns = (v.rotation_quarter_turns + 3) % 4;
+            });
+            ui.close_menu();
+        }
+        if ui.add(MenuItem::new(tr!("Rotate 90° right"))).clicked() {
+            self.set_slot_view(slot, |v| {
+                v.rotation_quarter_turns = (v.rotation_quarter_turns + 1) % 4;
+            });
+            ui.close_menu();
+        }
+        if ui.add(MenuItem::new(tr!("Flip horizontally"))).clicked() {
+            self.set_slot_view(slot, |v| v.flip_horizontal = !v.flip_horizontal);
+            ui.close_menu();
+        }
+        if ui.add(MenuItem::new(tr!("Flip vertically"))).clicked() {
+            self.set_slot_view(slot, |v| v.flip_vertical = !v.flip_vertical);
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui
+            .add(MenuItem::new(tr!("Remove image from this slot")))
+            .clicked()
+        {
+            self.run_cmd(ZineCommand::AssignPhoto {
+                spread_index: self.active_spread,
+                slot_id: slot.id,
+                asset_id: None,
+            });
+            ui.close_menu();
+        }
+    }
+
+    /// *Image → All images*: fit, fill or empty every frame with a photo.
+    fn all_images_menu(&mut self, ui: &mut Ui) {
+        let any_placed = self
+            .session
+            .project
+            .spreads
+            .iter()
+            .flat_map(|s| &s.image_slots)
+            .any(|s| s.asset_id.is_some());
+        ui.add_enabled_ui(any_placed, |ui| {
+            menu_sub(ui, "", tr!("All images"), |ui| {
+                if menu_entry(ui, "", tr!("Fit into frame"), "") {
+                    self.run_cmd(ZineCommand::SetAllPhotosFit(ImageFit::Fit));
+                }
+                if menu_entry(ui, "", tr!("Fill frame"), "") {
+                    self.run_cmd(ZineCommand::SetAllPhotosFit(ImageFit::Fill));
+                }
+                if ui
+                    .add(MenuItem::new(tr!("Remove from frames")))
+                    .on_hover_text(tr!("The photos stay in the pool, the frames stay empty."))
+                    .clicked()
+                {
+                    self.run_cmd(ZineCommand::RemoveAllPhotosFromFrames);
+                    self.selected_image_slot = None;
+                    ui.close_menu();
+                }
+            });
+        });
+    }
+
     /// Whether `slot_id` is an image frame without a photo on the active spread.
     fn is_empty_image_slot(&self, slot_id: SlotId) -> bool {
         self.session
@@ -1603,10 +1771,7 @@ impl LumaZineApp {
     /// Context menu of an empty image frame.
     fn empty_frame_menu(&mut self, ui: &mut Ui, slot_id: SlotId) {
         menu_style(ui);
-        if ui
-            .add(MenuItem::new(tr!("Make text frame")).icon("T"))
-            .clicked()
-        {
+        if ui.add(MenuItem::new(tr!("Make text frame"))).clicked() {
             self.turn_into_text_frame(slot_id, String::new());
             ui.close_menu();
         }
@@ -1617,15 +1782,15 @@ impl LumaZineApp {
     /// Context menu of a text frame.
     fn text_frame_menu(&mut self, ui: &mut Ui, slot: &lumazine_doc::TextSlot) {
         menu_style(ui);
-        if ui.add(MenuItem::new(tr!("✏ Edit text"))).clicked() {
+        if ui.add(MenuItem::new(tr!("Edit text"))).clicked() {
             self.selected_image_slot = None;
             self.editing_text_slot = Some(slot.id);
             ui.close_menu();
         }
         let visibility = if slot.visible {
-            tr!("👁 Hide text")
+            tr!("Hide text")
         } else {
-            tr!("👁 Show text")
+            tr!("Show text")
         };
         if ui.add(MenuItem::new(visibility)).clicked() {
             self.run_cmd(ZineCommand::UpdateTextSlot {
@@ -1636,8 +1801,7 @@ impl LumaZineApp {
             });
             ui.close_menu();
         }
-        if slot.text.trim().is_empty() && ui.add(MenuItem::new(tr!("🖼 Make image frame"))).clicked()
-        {
+        if slot.text.trim().is_empty() && ui.add(MenuItem::new(tr!("Make image frame"))).clicked() {
             if self.editing_text_slot == Some(slot.id) {
                 self.editing_text_slot = None;
             }
@@ -1652,7 +1816,7 @@ impl LumaZineApp {
     }
 
     fn delete_frame_button(&mut self, ui: &mut Ui, slot_id: SlotId) {
-        if ui.add(MenuItem::new(tr!("🗑 Delete frame"))).clicked() {
+        if ui.add(MenuItem::new(tr!("Delete frame"))).clicked() {
             self.run_cmd(ZineCommand::RemoveSlot {
                 spread_index: self.active_spread,
                 slot_id,
@@ -1796,14 +1960,15 @@ impl LumaZineApp {
                     .stroke(Stroke::new(1.0_f32, t.separator)),
             )
             .show(ctx, |ui| {
-                // Row A: Main Menu Bar (Datei | Ansicht | Bearbeiten | Einstellungen | Hilfe)
+                // Row A: menu bar, same structure as LumaPrint:
+                // File | Edit | View | Pages | Image | Settings | Help
                 egui::menu::bar(ui, |ui| {
-                    let menu_0 = ui.menu_button(tr!("File"), |ui| {
+                    let menu_file = ui.menu_button(tr!("File"), |ui| {
                         menu_style(ui);
-                        if menu_entry(ui, "🗋", tr!("New Zine"), "Ctrl+N") {
+                        if menu_entry(ui, "", tr!("New Zine"), "Ctrl+N") {
                             self.request(DiscardAction::New);
                         }
-                        if menu_entry(ui, "🗁", tr!("Open Project…"), "Ctrl+O") {
+                        if menu_entry(ui, "", tr!("Open Project…"), "Ctrl+O") {
                             self.request(DiscardAction::Open);
                         }
                         let recent: Vec<PathBuf> = self
@@ -1835,46 +2000,72 @@ impl LumaZineApp {
                             });
                         });
                         ui.separator();
-                        if menu_entry(ui, "💾", tr!("Save Project"), "Ctrl+S") {
+                        if menu_entry(ui, "", tr!("Save Project"), "Ctrl+S") {
                             self.action_save_project(false);
                         }
                         if menu_entry(ui, "", tr!("Save As…"), "") {
                             self.action_save_project(true);
                         }
                         ui.separator();
-                        if menu_entry(ui, "➕", tr!("Add images…"), "") {
+                        if menu_entry(ui, "", tr!("Add images…"), "") {
                             self.action_import_photos_dialog();
                         }
                         ui.separator();
-                        if menu_entry(ui, "🖼", tr!("Export all sheets as PNG…"), "")
-                            && let Some(dir) = rfd::FileDialog::new().pick_folder()
-                        {
-                            self.run_busy(move |app| {
-                                match app.session.render_all_sheets_to_dir(&dir, 360) {
-                                    Ok(files) => app.notices.info(tr!(
-                                        "{count} sheet(s) exported to {dir}.",
-                                        count = files.len(),
-                                        dir = dir.display()
-                                    )),
-                                    Err(e) => {
-                                        app.notices.error(tr!("Export error: {error}", error = e))
-                                    }
-                                }
-                            });
+                        if menu_entry(ui, "", tr!("Print…"), "Ctrl+P") {
+                            self.show_print_settings();
+                        }
+                        if menu_entry(ui, "", tr!("Export all sheets as PNG…"), "Ctrl+E") {
+                            self.action_export_sheets_dialog();
                         }
                         ui.separator();
-                        if menu_entry(ui, "⏻", tr!("Quit"), "Ctrl+Q") {
+                        if menu_entry(ui, "", tr!("Quit"), "Ctrl+Q") {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
-                    self.menu_title_rects[0] = menu_0.response.rect;
+                    self.menu_title_rects[0] = menu_file.response.rect;
 
-                    let menu_1 = ui.menu_button(tr!("View"), |ui| {
+                    let menu_edit = ui.menu_button(tr!("Edit"), |ui| {
+                        menu_style(ui);
+                        if ui
+                            .add_enabled(
+                                self.session.can_undo(),
+                                MenuItem::new(tr!("Undo")).shortcut("Ctrl+Z"),
+                            )
+                            .clicked()
+                        {
+                            self.undo();
+                            ui.close_menu();
+                        }
+                        if ui
+                            .add_enabled(
+                                self.session.can_redo(),
+                                MenuItem::new(tr!("Redo")).shortcut("Ctrl+Y"),
+                            )
+                            .clicked()
+                        {
+                            self.redo();
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui
+                            .add_enabled(
+                                self.selected_image_slot.is_some(),
+                                MenuItem::new(tr!("Delete selection")).shortcut("Del"),
+                            )
+                            .clicked()
+                        {
+                            self.delete_selection();
+                            ui.close_menu();
+                        }
+                    });
+                    self.menu_title_rects[1] = menu_edit.response.rect;
+
+                    let menu_view = ui.menu_button(tr!("View"), |ui| {
                         menu_style(ui);
                         if menu_radio(
                             ui,
                             self.canvas_mode == CanvasMode::SpreadEditor,
-                            tr!("Spread Editor"),
+                            tr!("Spread"),
                             "Ctrl+1",
                         ) {
                             self.canvas_mode = CanvasMode::SpreadEditor;
@@ -1883,15 +2074,14 @@ impl LumaZineApp {
                         if menu_radio(
                             ui,
                             self.canvas_mode == CanvasMode::ImposedSheetPreview,
-                            tr!("Imposed Print Sheet"),
+                            tr!("Print sheets"),
                             "Ctrl+2",
                         ) {
                             self.canvas_mode = CanvasMode::ImposedSheetPreview;
                             self.preview_dirty = true;
                         }
-
                         ui.separator();
-                        self.dock.view_menu_entries(ui, tr!("Print settings"));
+                        zoom_menu_entries(ui, &mut self.view);
 
                         ui.separator();
                         menu_check(ui, &mut self.show_slot_guides, tr!("Slot frames"), "Ctrl+G");
@@ -1901,95 +2091,68 @@ impl LumaZineApp {
                             tr!("Layout grid (12×12)"),
                             "",
                         );
+                        menu_sub(ui, "", tr!("Grid view"), |ui| {
+                            for (style, lbl) in [
+                                (GridViewStyle::Blocks, tr!("Blocks")),
+                                (GridViewStyle::DashedLines, tr!("Dashed lines (guides)")),
+                            ] {
+                                if menu_radio(ui, self.grid_view_style == style, lbl, "") {
+                                    self.grid_view_style = style;
+                                    self.save_user_settings();
+                                }
+                            }
+                        });
                         menu_check(ui, &mut self.show_rulers, tr!("Rulers"), "Ctrl+R");
 
                         ui.separator();
                         let mut sp = self.session.project.print_setup.softproof;
-                        let sp_changed = softproof_menu_entries(ui, &mut sp);
-                        if sp_changed {
+                        if softproof_menu_entries(ui, &mut sp) {
                             self.session.project.print_setup.softproof = sp;
                             self.mark_all_previews_dirty();
                         }
 
                         ui.separator();
-                        zoom_menu_entries(ui, &mut self.view);
+                        // Panels: show/hide (F8–F10) and where they sit.
+                        menu_sub(ui, "", tr!("Panels"), |ui| {
+                            self.dock.view_menu_entries(ui, tr!("Settings"));
+                        });
                     });
-                    self.menu_title_rects[1] = menu_1.response.rect;
+                    self.menu_title_rects[2] = menu_view.response.rect;
 
-                    let menu_2 = ui.menu_button(tr!("Edit"), |ui| {
+                    let menu_pages = ui.menu_button(tr!("Pages"), |ui| {
                         menu_style(ui);
-                        if ui
-                            .add_enabled(
-                                self.session.can_undo(),
-                                MenuItem::new(tr!("Undo")).icon("⟲").shortcut("Ctrl+Z"),
-                            )
-                            .clicked()
-                        {
-                            self.session.undo();
-                            self.mark_all_previews_dirty();
-                            self.clamp_indices();
-                        }
-                        if ui
-                            .add_enabled(
-                                self.session.can_redo(),
-                                MenuItem::new(tr!("Redo")).icon("⟳").shortcut("Ctrl+Y"),
-                            )
-                            .clicked()
-                        {
-                            self.session.redo();
-                            self.mark_all_previews_dirty();
-                            self.clamp_indices();
-                        }
-                        ui.separator();
-                        if menu_entry(ui, "", tr!("Add +4 pages"), "") {
+                        if menu_entry(ui, "", tr!("Add 4 pages (one sheet)"), "") {
                             self.run_cmd(ZineCommand::AddPages4);
                         }
                         if ui
                             .add_enabled(
                                 self.session.project.page_count >= 8,
-                                MenuItem::new(tr!("Remove -4 pages")),
+                                MenuItem::new(tr!("Remove the last 4 pages")),
                             )
                             .clicked()
                         {
                             self.run_cmd(ZineCommand::RemovePages4);
+                            ui.close_menu();
                         }
                         ui.separator();
-                        if menu_entry(ui, "🪄", tr!("Distribute pool onto sheets"), "") {
+                        if menu_entry(ui, "", tr!("Distribute pool onto sheets"), "") {
                             self.run_cmd(ZineCommand::AutoDistributePoolImages {
                                 only_unassigned: true,
                             });
                         }
-                        let any_placed = self
-                            .session
-                            .project
-                            .spreads
-                            .iter()
-                            .flat_map(|s| &s.image_slots)
-                            .any(|s| s.asset_id.is_some());
-                        ui.add_enabled_ui(any_placed, |ui| {
-                            menu_sub(ui, "", tr!("All images"), |ui| {
-                                if menu_entry(ui, "📐", tr!("Fit into frame"), "") {
-                                    self.run_cmd(ZineCommand::SetAllPhotosFit(ImageFit::Fit));
-                                }
-                                if menu_entry(ui, "⬛", tr!("Fill frame"), "") {
-                                    self.run_cmd(ZineCommand::SetAllPhotosFit(ImageFit::Fill));
-                                }
-                                if ui
-                                    .add(MenuItem::new(tr!("Remove from frames")).icon("🗑"))
-                                    .on_hover_text(tr!(
-                                        "The photos stay in the pool, the frames stay empty."
-                                    ))
-                                    .clicked()
-                                {
-                                    self.run_cmd(ZineCommand::RemoveAllPhotosFromFrames);
-                                    self.selected_image_slot = None;
-                                }
-                            });
-                        });
                     });
-                    self.menu_title_rects[2] = menu_2.response.rect;
+                    self.menu_title_rects[3] = menu_pages.response.rect;
 
-                    let menu_3 = ui.menu_button(tr!("Settings"), |ui| {
+                    let menu_image = ui.menu_button(tr!("Image"), |ui| {
+                        menu_style(ui);
+                        let slot = self.selected_photo_slot();
+                        self.image_menu_entries(ui, slot.as_ref());
+                        ui.separator();
+                        self.all_images_menu(ui);
+                    });
+                    self.menu_title_rects[4] = menu_image.response.rect;
+
+                    let menu_settings = ui.menu_button(tr!("Settings"), |ui| {
                         menu_style(ui);
                         menu_sub(ui, "", tr!("Default image fit"), |ui| {
                             for (fit, lbl) in [
@@ -2003,20 +2166,9 @@ impl LumaZineApp {
                                 }
                             }
                         });
-                        menu_sub(ui, "", tr!("Grid view"), |ui| {
-                            for (style, lbl) in [
-                                (GridViewStyle::Blocks, tr!("Blocks")),
-                                (GridViewStyle::DashedLines, tr!("Dashed lines (guides)")),
-                            ] {
-                                if menu_radio(ui, self.grid_view_style == style, lbl, "") {
-                                    self.grid_view_style = style;
-                                    self.save_user_settings();
-                                }
-                            }
-                        });
                         ui.separator();
                         menu_sub(ui, "", tr!("Appearance"), |ui| {
-                            menu_heading(ui, tr!("UI Theme"));
+                            menu_heading(ui, tr!("UI theme"));
                             for tk in ThemeKind::ALL {
                                 if menu_radio(ui, self.theme_kind == tk, tk.label(), "") {
                                     self.theme_kind = tk;
@@ -2026,11 +2178,10 @@ impl LumaZineApp {
                             ui.separator();
                             menu_heading(
                                 ui,
-                                &format!(
-                                    "{} (KDE: {} {:.0} pt)",
-                                    tr!("Font & scaling"),
-                                    self.kde_typography.family_name,
-                                    self.kde_typography.point_size
+                                &tr!(
+                                    "Font & scaling (KDE: {font} {size} pt)",
+                                    font = self.kde_typography.family_name,
+                                    size = format!("{:.0}", self.kde_typography.point_size)
                                 ),
                             );
                             for (scale, lbl) in [
@@ -2045,44 +2196,22 @@ impl LumaZineApp {
                                 }
                             }
                         });
-
-                        menu_sub(ui, "", tr!("Language"), |ui| {
-                            if menu_radio(
-                                ui,
-                                self.lang_override.is_none(),
-                                tr!("System default"),
-                                "",
-                            ) {
-                                self.lang_override = None;
-                                self.lang = Self::init_language();
-                                self.save_user_settings();
-                            }
-                            for l in Language::ALL {
-                                if menu_radio(ui, self.lang_override == Some(l), l.label(), "") {
-                                    self.lang_override = Some(l);
-                                    self.lang = l;
-                                    set_language(l);
-                                    self.save_user_settings();
-                                }
-                            }
-                        });
-                        ui.separator();
-                        if menu_entry(ui, "📏", tr!("Calibrate screen…"), "") {
+                        if menu_entry(ui, "", tr!("Calibrate screen…"), "") {
                             self.show_screen_calibration = true;
                         }
-                        if menu_entry(ui, "🎯", tr!("Duplex calibration…"), "") {
+                        if menu_entry(ui, "", tr!("Duplex calibration…"), "") {
                             self.show_duplex_calibration = true;
                         }
                     });
-                    self.menu_title_rects[3] = menu_3.response.rect;
+                    self.menu_title_rects[5] = menu_settings.response.rect;
 
-                    let menu_4 = ui.menu_button(tr!("Help"), |ui| {
+                    let menu_help = ui.menu_button(tr!("Help"), |ui| {
                         menu_style(ui);
-                        if menu_entry(ui, "ℹ", tr!("About LumaZine…"), "") {
+                        if menu_entry(ui, "", tr!("About LumaZine…"), "") {
                             self.show_about_modal = true;
                         }
                     });
-                    self.menu_title_rects[4] = menu_4.response.rect;
+                    self.menu_title_rects[6] = menu_help.response.rect;
                 });
 
                 ui.add_space(4.0);
@@ -2095,17 +2224,13 @@ impl LumaZineApp {
                         .on_hover_text(tr!("Undo (Ctrl+Z)"))
                         .clicked()
                     {
-                        self.session.undo();
-                        self.mark_all_previews_dirty();
-                        self.clamp_indices();
+                        self.undo();
                     }
                     if undo_redo_button(ui, &t, false, self.session.can_redo())
                         .on_hover_text(tr!("Redo (Ctrl+Y)"))
                         .clicked()
                     {
-                        self.session.redo();
-                        self.mark_all_previews_dirty();
-                        self.clamp_indices();
+                        self.redo();
                     }
 
                     ui.separator();
@@ -2113,7 +2238,7 @@ impl LumaZineApp {
                     if ui
                         .selectable_label(
                             self.canvas_mode == CanvasMode::SpreadEditor,
-                            tr!("▢ Spread"),
+                            tr!("Spread"),
                         )
                         .on_hover_text(tr!("Edit active spread (Ctrl+1)"))
                         .clicked()
@@ -2124,10 +2249,9 @@ impl LumaZineApp {
                     if ui
                         .selectable_label(
                             self.canvas_mode == CanvasMode::ImposedSheetPreview,
-                            format!(
-                                "⊞ {} ({})",
-                                tr!("Sheets"),
-                                self.session.project.page_count / 4
+                            tr!(
+                                "Print sheets ({count})",
+                                count = self.session.project.page_count / 4
                             ),
                         )
                         .on_hover_text(tr!("Inspect imposed print sheets (Ctrl+2)"))
@@ -2266,7 +2390,7 @@ impl LumaZineApp {
                 "Drag onto a page or image slot (double-click to place, right-click for actions)"
             )
             .to_owned(),
-            put_on_active: tr!("📥 Put on active spread / slot").to_owned(),
+            put_on_active: tr!("Put on active spread / slot").to_owned(),
             put_on_new_page: None,
             crop: false,
             drop_back_highlight: matches!(self.active_drag, Some(DragPayload::SlotImage { .. }))
@@ -3567,7 +3691,7 @@ impl LumaZineApp {
                             }
                         } else
 
-                        // LumaPrint-matched image context menu on canvas slot (with icons, no radio buttons)
+                        // Image context menu on a frame: the entries of the Image menu
                         if let Some(slot_id) = self.selected_image_slot
                             && let Some(slot) = self
                                 .session
@@ -3583,128 +3707,8 @@ impl LumaZineApp {
                                             self.empty_frame_menu(ui, slot_id);
                                             return;
                                         }
-                                        let fit_lbl = if self.default_image_fit == ImageFit::Fit {
-                                            tr!("📐 Fit image (default)")
-                                        } else {
-                                            tr!("📐 Fit image")
-                                        };
-                                        let fill_lbl = if self.default_image_fit == ImageFit::Fill {
-                                            tr!("⬛ Fill area (default)")
-                                        } else {
-                                            tr!("⬛ Fill area")
-                                        };
-                                        if ui.add(MenuItem::new(fit_lbl)).clicked() {
-                                            self.run_cmd(ZineCommand::UpdateSlotCrop {
-                                                spread_index: self.active_spread,
-                                                slot_id,
-                                                fit: ImageFit::Fit,
-                                                pan_x: 0.0,
-                                                pan_y: 0.0,
-                                                zoom: 1.0,
-                                                rotation_quarter_turns: slot.rotation_quarter_turns,
-                                                flip_horizontal: slot.flip_horizontal,
-                                                flip_vertical: slot.flip_vertical,
-                                            });
-                                            ui.close_menu();
-                                        }
-                                        if ui.add(MenuItem::new(fill_lbl)).clicked() {
-                                            self.run_cmd(ZineCommand::UpdateSlotCrop {
-                                                spread_index: self.active_spread,
-                                                slot_id,
-                                                fit: ImageFit::Fill,
-                                                pan_x: 0.0,
-                                                pan_y: 0.0,
-                                                zoom: 1.0,
-                                                rotation_quarter_turns: slot.rotation_quarter_turns,
-                                                flip_horizontal: slot.flip_horizontal,
-                                                flip_vertical: slot.flip_vertical,
-                                            });
-                                            ui.close_menu();
-                                        }
-                                        if let Some(cmd) = self.draw_frame_align(ui, &slot, true) {
-                                            self.run_cmd(cmd);
-                                        }
+                                        self.image_menu_entries(ui, Some(&slot));
                                         ui.separator();
-                                        if ui
-                                            .add(MenuItem::new(tr!("↺ Rotate 90° left")))
-                                            .clicked()
-                                        {
-                                            self.run_cmd(ZineCommand::UpdateSlotCrop {
-                                                spread_index: self.active_spread,
-                                                slot_id,
-                                                fit: slot.fit,
-                                                pan_x: slot.pan_x,
-                                                pan_y: slot.pan_y,
-                                                zoom: slot.zoom,
-                                                rotation_quarter_turns: (slot.rotation_quarter_turns + 3) % 4,
-                                                flip_horizontal: slot.flip_horizontal,
-                                                flip_vertical: slot.flip_vertical,
-                                            });
-                                            ui.close_menu();
-                                        }
-                                        if ui
-                                            .add(MenuItem::new(tr!("↻ Rotate 90° right")))
-                                            .clicked()
-                                        {
-                                            self.run_cmd(ZineCommand::UpdateSlotCrop {
-                                                spread_index: self.active_spread,
-                                                slot_id,
-                                                fit: slot.fit,
-                                                pan_x: slot.pan_x,
-                                                pan_y: slot.pan_y,
-                                                zoom: slot.zoom,
-                                                rotation_quarter_turns: (slot.rotation_quarter_turns + 1) % 4,
-                                                flip_horizontal: slot.flip_horizontal,
-                                                flip_vertical: slot.flip_vertical,
-                                            });
-                                            ui.close_menu();
-                                        }
-                                        if ui
-                                            .add(MenuItem::new(tr!("↔ Flip horizontally")))
-                                            .clicked()
-                                        {
-                                            self.run_cmd(ZineCommand::UpdateSlotCrop {
-                                                spread_index: self.active_spread,
-                                                slot_id,
-                                                fit: slot.fit,
-                                                pan_x: slot.pan_x,
-                                                pan_y: slot.pan_y,
-                                                zoom: slot.zoom,
-                                                rotation_quarter_turns: slot.rotation_quarter_turns,
-                                                flip_horizontal: !slot.flip_horizontal,
-                                                flip_vertical: slot.flip_vertical,
-                                            });
-                                            ui.close_menu();
-                                        }
-                                        if ui
-                                            .add(MenuItem::new(tr!("↕ Flip vertically")))
-                                            .clicked()
-                                        {
-                                            self.run_cmd(ZineCommand::UpdateSlotCrop {
-                                                spread_index: self.active_spread,
-                                                slot_id,
-                                                fit: slot.fit,
-                                                pan_x: slot.pan_x,
-                                                pan_y: slot.pan_y,
-                                                zoom: slot.zoom,
-                                                rotation_quarter_turns: slot.rotation_quarter_turns,
-                                                flip_horizontal: slot.flip_horizontal,
-                                                flip_vertical: !slot.flip_vertical,
-                                            });
-                                            ui.close_menu();
-                                        }
-                                        ui.separator();
-                                        if ui
-                                            .add(MenuItem::new(tr!("✕ Remove image from slot")))
-                                            .clicked()
-                                        {
-                                            self.run_cmd(ZineCommand::AssignPhoto {
-                                                spread_index: self.active_spread,
-                                                slot_id,
-                                                asset_id: None,
-                                            });
-                                            ui.close_menu();
-                                        }
                                         self.delete_frame_button(ui, slot_id);
                                     });
                                 }
@@ -3846,7 +3850,7 @@ impl LumaZineApp {
                             });
                         }
                     }
-                    if ui.button(tr!("➕ New style from this text")).clicked() {
+                    if ui.button(tr!("New style from this text")).clicked() {
                         cmd = Some(ZineCommand::AddTextStyle {
                             name: new_style_name(&styles),
                             format: slot.format(),
@@ -3922,7 +3926,7 @@ impl LumaZineApp {
             .and_then(|id| styles.iter().find(|s| s.id == id))
             .cloned();
         ui.horizontal(|ui| {
-            if ui.button(tr!("➕ New style")).clicked() {
+            if ui.button(tr!("New style")).clicked() {
                 let format = selected_style
                     .as_ref()
                     .or_else(|| styles.first())
@@ -3939,7 +3943,7 @@ impl LumaZineApp {
             }
             let can_delete = selected_style.is_some() && styles.len() > 1;
             if ui
-                .add_enabled(can_delete, egui::Button::new(tr!("🗑 Delete style")))
+                .add_enabled(can_delete, egui::Button::new(tr!("Delete style")))
                 .on_hover_text(tr!(
                     "Text boxes with this style keep their look and get Body text."
                 ))
@@ -4245,8 +4249,7 @@ impl LumaZineApp {
                 let panel_rect = ui.max_rect().expand(10.0);
                 let info = self.dock_info();
                 let mut dock = self.dock;
-                let out =
-                    right_dock_header(ui, &t, &mut dock, &info, tr!("⚙ Settings"), panel_rect);
+                let out = right_dock_header(ui, &t, &mut dock, &info, tr!("Settings"), panel_rect);
                 self.dock = dock;
                 self.apply_dock_output(out);
                 if self.dock.right_shows_pool() {
@@ -4828,7 +4831,7 @@ impl LumaZineApp {
                 RichText::new(format!("X {x:+.1} mm · Y {y:+.1} mm")).color(self.tokens.text_dim),
             );
             if ui
-                .small_button(tr!("🎯 Calibrate…"))
+                .small_button(tr!("Calibrate…"))
                 .on_hover_text(tr!("Settings → Duplex calibration: print the calibration sheet and keep the offset per printer and paper size."))
                 .clicked()
             {
@@ -5004,7 +5007,7 @@ impl LumaZineApp {
                 ui.horizontal(|ui| {
                     let cover = self.calibration_cover;
                     for (is_back, label) in
-                        [(false, tr!("🖨 Print side 1")), (true, tr!("🖨 Print side 2"))]
+                        [(false, tr!("Print side 1")), (true, tr!("Print side 2"))]
                     {
                         if ui.add_enabled(can_print, egui::Button::new(label)).clicked() {
                             self.run_busy(move |app| {
@@ -5019,7 +5022,7 @@ impl LumaZineApp {
                         }
                     }
                     if ui
-                        .button(tr!("💾 Export as PNG…"))
+                        .button(tr!("Export as PNG…"))
                         .on_hover_text(tr!("Saves both sides as PNG files (inner paper)."))
                         .clicked()
                         && let Some(dir) = rfd::FileDialog::new().pick_folder()
@@ -5219,14 +5222,8 @@ impl LumaZineApp {
     fn ui_section_export_and_pdf(&mut self, ui: &mut Ui) {
         let t = self.tokens;
 
-        if ui
-            .button(tr!("💾 Export all print sheets as PNG…"))
-            .clicked()
-            && let Some(dir) = rfd::FileDialog::new().pick_folder()
-        {
-            self.run_busy(move |app| {
-                let _ = app.session.render_all_sheets_to_dir(&dir, 360);
-            });
+        if ui.button(tr!("Export all sheets as PNG…")).clicked() {
+            self.action_export_sheets_dialog();
         }
 
         ui.add_space(6.0);
@@ -5243,7 +5240,7 @@ impl LumaZineApp {
             );
             ui.add_enabled(
                 false,
-                egui::Button::new(tr!("📄 Export POD PDF… (Phase 3)")),
+                egui::Button::new(tr!("Export POD PDF… (Phase 3)")),
             );
         });
     }
@@ -5284,7 +5281,7 @@ pub enum DevShotScene {
     Styles,
     /// The *Output* tab (printer settings per paper).
     Output,
-    /// A menu of the menu bar open (0 File, 1 View, 2 Edit, 3 Settings, 4 Help).
+    /// A menu of the menu bar open (0 File, 1 Edit, 2 View, 3 Pages, 4 Image, 5 Settings, 6 Help).
     Menu(usize),
     /// The *Duplex calibration* dialog open.
     Calibration,
@@ -6219,7 +6216,6 @@ mod tests {
             grid_view_style: GridViewStyle::DashedLines,
             ui_theme: Some(ThemeKind::BreezeDark.settings_key()),
             ui_scale: 1.1,
-            lang: Some("de".to_string()),
             pool_position: FilmstripPosition::RightTabbed,
             page_list_position: PageListPosition::Left,
             left_dock_collapsed: true,

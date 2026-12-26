@@ -75,9 +75,9 @@ cargo run --release -p lumazine
 ### 3. A first zine
 
 1. **New zine:** *File → New Zine* starts a 12-page 140 × 140 mm zine on A4 landscape; change the sizes under *Settings → Format*.
-2. **Add photos:** *Add* in the image pool (or drag files into the window), then drag them onto the frames, or *Edit → Distribute pool onto sheets*.
+2. **Add photos:** *Add* in the image pool (or drag files into the window), then drag them onto the frames, or *Pages → Distribute pool onto sheets*.
 3. **Lay out:** choose page layouts under *Layout*, drag on an empty area to draw a frame, double-click a frame to write text, choose a format style in the format bar.
-4. **Print:** under *Output* choose printer, paper and ICC profile for the inner (and cover) paper. Once per printer and paper size, calibrate the duplex offset under *Settings → Duplex calibration…*: print side 1, turn the sheet over, print side 2, hold it against the light and enter the offset it shows; it is kept per printer and paper size. Then run the print passes in order; turn the stack as the duplex assistant says.
+4. **Print:** *File → Print…* (`Ctrl+P`) opens the *Output* tab; there choose printer, paper and ICC profile for the inner (and cover) paper. Once per printer and paper size, calibrate the duplex offset under *Settings → Duplex calibration…*: print side 1, turn the sheet over, print side 2, hold it against the light and enter the offset it shows; it is kept per printer and paper size. Then run the print passes in order; turn the stack as the duplex assistant says.
 
 ### 4. Command line (`lumazine-cli`)
 
@@ -108,7 +108,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 `Cargo.lock` may then name the local checkout; CI and releases build without `--locked` and resolve LumaPrint from GitHub.
 
-**Screenshots for checking the UI:** `lumazine --screenshot text|textpanel|menu-file|menu-view|menu-edit|menu-settings|image|layouts|styles|output|calibration|notices file.ppm [photo]` shows the cover with an edited text box (`textpanel`: with the *Aa…* panel open; `menu-…`: with a menu open) or a selected image frame (with `photo` in it; `layouts` with the *Layout* tab, `styles` with a format style chosen, `output` with the *Output* tab, `calibration` with the duplex calibration dialog, `notices` with an information and an error notice), saves the window as PPM and quits.
+**Screenshots for checking the UI:** `lumazine --screenshot text|textpanel|menu-file|menu-edit|menu-view|menu-pages|menu-image|menu-settings|menu-help|image|layouts|styles|output|calibration|notices file.ppm [photo]` shows the cover with an edited text box (`textpanel`: with the *Aa…* panel open; `menu-…`: with a menu open) or a selected image frame (with `photo` in it; `layouts` with the *Layout* tab, `styles` with a format style chosen, `output` with the *Output* tab, `calibration` with the duplex calibration dialog, `notices` with an information and an error notice), saves the window as PPM and quits.
 
 **Architecture (`L0 → L6`):**
 

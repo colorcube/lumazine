@@ -9,6 +9,7 @@ First public, experimental version.
 - Image pool with drag and drop, swapping photos, distributing the pool onto the pages.
 - Saddle-stitch imposition, crop and fold marks.
 - Cover and inner paper with their own printer settings from the PPD, ICC profile and rendering intent; guided manual duplex print passes with a calibration sheet; PNG export.
+- Menu bar as in LumaPrint: *File | Edit | View | Pages | Image | Settings | Help*, plain texts without symbols. *File → Print…* (`Ctrl+P`) opens the *Output* tab, *Export all sheets as PNG…* has `Ctrl+E`; *Edit → Delete selection* (`Del`); *View* holds the grid view and the *Panels*; the *Image* menu holds the actions of the selected frame (the same entries as its context menu) and *All images*. The language follows the system, as in LumaPrint.
 - Soft proof, zoom in real size, English and German, KDE themes, unsaved-changes question, recent projects.
 - Borderless printing sends the driver's own borderless option (e.g. Gutenprint `StpFullBleed`), as LumaPrint 0.1.6 does.
 - Notices over the bottom centre of the work area: saved, imported, exported; errors (open, save, import, export, commands) stay until closed and can be copied.

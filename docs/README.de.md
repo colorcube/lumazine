@@ -75,9 +75,9 @@ cargo run --release -p lumazine
 ### 3. Ein erstes Zine
 
 1. **Neues Zine:** *Datei → Neues Zine* legt ein 12-seitiges Zine mit 140 × 140 mm auf A4 quer an; die Maße stehen unter *Einstellungen → Format*.
-2. **Fotos hinzufügen:** *Hinzufügen* im Bilder-Pool (oder Dateien ins Fenster ziehen), dann auf die Rahmen ziehen oder *Bearbeiten → Pool auf Bögen verteilen*.
+2. **Fotos hinzufügen:** *Hinzufügen* im Bilder-Pool (oder Dateien ins Fenster ziehen), dann auf die Rahmen ziehen oder *Seiten → Pool auf Bögen verteilen*.
 3. **Gestalten:** Seitenlayouts unter *Layout* wählen, auf freier Fläche einen Rahmen aufziehen, Doppelklick in einen Rahmen für Text, in der Formatleiste eine Formatvorlage wählen.
-4. **Drucken:** unter *Ausgabe* Drucker, Papier und ICC-Profil für Innen- (und Umschlag-)Papier wählen. Einmal je Drucker und Papierformat den Duplex-Versatz unter *Einstellungen → Duplex-Kalibrierung…* bestimmen: Seite 1 drucken, Blatt wenden, Seite 2 drucken, gegen das Licht halten und den abgelesenen Versatz eintragen; er wird je Drucker und Papierformat gespeichert. Dann die Druckdurchgänge der Reihe nach starten; den Stapel wenden, wie es der Duplex-Assistent sagt.
+4. **Drucken:** *Datei → Drucken…* (`Strg+P`) öffnet den Reiter *Ausgabe*; dort Drucker, Papier und ICC-Profil für Innen- (und Umschlag-)Papier wählen. Einmal je Drucker und Papierformat den Duplex-Versatz unter *Einstellungen → Duplex-Kalibrierung…* bestimmen: Seite 1 drucken, Blatt wenden, Seite 2 drucken, gegen das Licht halten und den abgelesenen Versatz eintragen; er wird je Drucker und Papierformat gespeichert. Dann die Druckdurchgänge der Reihe nach starten; den Stapel wenden, wie es der Duplex-Assistent sagt.
 
 ### 4. Kommandozeile (`lumazine-cli`)
 
