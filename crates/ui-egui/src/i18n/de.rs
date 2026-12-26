@@ -51,8 +51,8 @@ pub(crate) static DE: &[(&str, &str)] = &[
     ),
     ("pages", "Seiten"),
     ("sheets", "Bögen"),
-    ("+4 Pages", "+4 Seiten"),
-    ("-4 Pages", "-4 Seiten"),
+    ("+4 pages", "+4 Seiten"),
+    ("-4 pages", "-4 Seiten"),
     (
         "Choose images to add to the image pool (or drag and drop them here)",
         "Bilder zum Bilderpool hinzufügen (oder per Drag & Drop hineinziehen)",

@@ -2546,11 +2546,11 @@ impl LumaZineApp {
             .small()
             .color(t.text_dim),
         );
-        if ui.small_button(tr!("+4 Pages")).clicked() {
+        if ui.small_button(tr!("+4 pages")).clicked() {
             self.run_cmd(ZineCommand::AddPages4);
         }
         if ui
-            .add_enabled(pages >= 8, egui::Button::new(tr!("-4 Pages")).small())
+            .add_enabled(pages >= 8, egui::Button::new(tr!("-4 pages")).small())
             .clicked()
         {
             self.run_cmd(ZineCommand::RemovePages4);
