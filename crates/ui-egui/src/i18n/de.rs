@@ -377,4 +377,8 @@ pub(crate) static DE: &[(&str, &str)] = &[
     ("Print sheets ({count})", "Druckbögen ({count})"),
     ("Print…", "Drucken…"),
     ("Remove the last 4 pages", "Die letzten 4 Seiten entfernen"),
+    (
+        "p. {left}-{right} ({filled}/{total})",
+        "S. {left}-{right} ({filled}/{total})",
+    ),
 ];

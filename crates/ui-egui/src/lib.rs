@@ -2646,9 +2646,12 @@ impl LumaZineApp {
                             spread.left_page_number, spread.right_page_number
                         )
                     } else {
-                        format!(
-                            "S. {}-{} ({filled}/{total})",
-                            spread.left_page_number, spread.right_page_number
+                        tr!(
+                            "p. {left}-{right} ({filled}/{total})",
+                            left = spread.left_page_number,
+                            right = spread.right_page_number,
+                            filled = filled,
+                            total = total
                         )
                     };
                     let thumb = this
