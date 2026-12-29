@@ -11,6 +11,11 @@
 
 ![LumaZine – Doppelseiten-Editor mit Bilder-Pool, Bogenliste und Einstellungen](images/lumazine-de.png)
 
+LumaZine hat wie LumaPrint **zwei Oberflächen auf demselben Kern**: die desktopübergreifende egui-Anwendung `lumazine` und die native **KDE-Plasma**-Anwendung `lumazine-kde` (Qt 6 / KDE Frameworks 6: KDE-Menüs, Docks, Kurzbefehle und Farbschemata). Beide öffnen dieselben Projektdateien und teilen ihre Einstellungen.
+
+![LumaZine für KDE Plasma (lumazine-kde)](images/lumazine-kde-de.png)
+*`lumazine-kde` – die native KDE-Plasma-Oberfläche*
+
 ## LumaPrint und LumaZine
 
 LumaZine und [LumaPrint](https://github.com/colorcube/lumaprint) sind zwei Apps einer Familie mit verschiedenen Aufgaben:
@@ -61,6 +66,9 @@ Das `.deb`- oder `.rpm`-Paket aus den [GitHub-Releases](https://github.com/color
 ```bash
 sudo dnf install ./lumazine-*.x86_64.rpm      # Fedora / openSUSE
 sudo apt install ./lumazine_*_amd64.deb       # Debian / Ubuntu
+
+# KDE-Plasma-Oberfläche unter Fedora 45 (.rpm):
+sudo dnf install ./lumazine-kde-*.fc45.x86_64.rpm
 ```
 
 Oder aus dem Quellcode bauen und starten:
@@ -70,6 +78,21 @@ cargo run --release -p lumazine
 
 ./bin/install-desktop              # baut --release und installiert nach ~/.local/{bin,share}
 ./bin/install-desktop --uninstall  # entfernt die installierten Dateien
+```
+
+**Native KDE-Plasma-Oberfläche (`lumazine-kde`, optional):** wird mit CMake gebaut, das den Rust-Kern (`lumazine-ffi`) über cargo baut und die mit `lumaprint-kde` geteilten Qt-Teile aus LumaPrints `kde/common` nimmt. Braucht CMake, einen C++20-Compiler, Qt 6.6+ und die Entwicklungspakete der KDE Frameworks 6:
+
+```bash
+# Fedora
+sudo dnf install gcc-c++ cmake ninja-build qt6-qtbase-devel kf6-kxmlgui-devel kf6-kconfigwidgets-devel \
+    kf6-kcolorscheme-devel kf6-kcoreaddons-devel kf6-ki18n-devel kf6-kwidgetsaddons-devel
+
+cmake -S . -B target/kde -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build target/kde                     # Programm: target/kde/lumazine-kde
+./target/kde/lumazine-kde                    # starten (ein Projekt oder Fotos und Ordner als Argumente)
+
+scripts/install-kde-local.sh                 # installiert nach ~/.local (PREFIX=… für anderswo)
+scripts/uninstall-kde-local.sh
 ```
 
 ### 3. Ein erstes Zine

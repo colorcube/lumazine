@@ -28,8 +28,20 @@ LumaZine-Druck ist noch ungetestet. Vor dem ersten Testdruck:
 - [ ] package build und release (gh) wie LumaPrint – Workflows und `nfpm.yaml` fertig; offen: erster Lauf auf GitHub
 - [x] README.md ähnlich LumaPrint. LumaZine als experimantelles "Photo Zine & Booklet Studio" beschreiben
 - [x] Hinweis in README zu LumaPrint <-> LumaZine
+- [x] **KDE-Oberfläche `lumazine-kde`** wie `lumaprint-kde` (Qt 6 / KF6, `apps/lumazine-kde`, `crates/shell`, `crates/ffi`; gemeinsame Qt-Teile aus LumaPrints `kde/common`), rpm-Job im Release-Workflow, `scripts/install-kde-local.sh`.
+  - [x] Papier grau, Textboxen violett gefüllt, Lineal/Griffe unscharf: der Arbeitsfläche fehlte der Stencil-Puffer (QPainters GL-Engine füllt sonst gestrichelte Rahmen ganz und blendet das Papier grau); sie fordert ihn jetzt an, Text pixelgenau (`crispText`), der Verschiebe-Griff wird geglättet vorgezeichnet. Bilder-Pool und Bogenliste zeichnen wie egui und skalieren mit dem Dock.
+  - [x] Bilder-Pool-Zeilen als gemeinsamer `PoolItemDelegate` in LumaPrints `kde/common`, auch in `lumaprint-kde`. Bogenliste ohne Kartenrahmen und ohne Abstand nach oben wie in `lumaprint-kde`. Werkzeugleiste: Symbole für „Doppelseite“ und „Druckbögen“, „Druckbögen (n)“ beschriftet, „Layout-Raster“ ohne „(12×12)“, eigenes Lineal-Symbol ohne Pfeile.
+  - [x] Lineal-Symbol ohne Pfeile auch in `lumaprint-kde`.
+  - [x] Bogenliste als gemeinsamer `SheetCardDelegate` in `kde/common` (auch `lumaprint-kde`: kein grauer Schleier auf dem aktiven Bogen, Abstand oben wie LumaZine); Doppelseiten per Drag & Drop und Kontextmenü verschieben (Umschlag bleibt vorn); *Ansicht → Hintergrund des Arbeitsbereichs* (KDE und egui, gemeinsame Einstellung).
+  - [x] Bogenliste: Fotos nur auf der sichtbaren Bildfläche anfassen (KDE und egui), in KDE mit Vorschaubild am Mauszeiger. Texte in allen Apps: „Bildschirmgröße kalibrieren…“, Farbschema „Pro (Mittelgrau)“ ohne „wie EPL“.
+  - [ ] Doppelseiten verschieben auch in der egui-Bogenliste (Ziehen der Karte; dort startet Ziehen bisher nur Fotos aus den Rahmen).
+  - [x] Gemeinsame Arbeitsfläche `CanvasBase` in LumaPrints `kde/common` (Fensterformat, Texturen, Zoom/Verschieben, Hinweis, Lineal, `crispText`, Mauszeiger, Dock-Drags). Beide zeichnen direkt ins Fenster (mit Stencil, ohne Multisample-Puffer); gestrichelte Rahmen, Griffe und Verschiebe-Griff sind gemeinsame Funktionen. `lumaprint-kde` ist pixelgleich geprüft; das Lineal von LumaZine hat jetzt dieselben Strichlängen wie LumaPrint.
+  - [ ] Auf dem Bildschirm prüfen: Bogenliste im Seitendock, Drag & Drop, Texteingabe mit Umlauten/IME, Druckdurchgänge.
+  - [ ] Erster Lauf des Fedora-rpm-Jobs auf GitHub.
 
 ## Später
+
+- [ ] **Alle Bilder aus dem Bilder-Pool entfernen** – in allen Apps (LumaPrint und LumaZine, egui und KDE): ein Befehl im Pool (Kontextmenü auf freier Fläche bzw. Bild-Menü) mit Rückfrage; platzierte Bilder verlassen ihre Rahmen, rückgängig machbar. Gehört ins gemeinsame Kit und je eine Aktion in den Shells.
 
 Die Dokumente scheinen nur Bildpfade zu speichern (gut). Wenn die Bilder verschoben werden, wäre es gut entweder die Pfad- und Dateinamen im Rahmen anzuzeigen und/oder eine Funktion anzubieten welche die Bilder findet.
 

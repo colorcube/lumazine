@@ -11,6 +11,11 @@
 
 ![LumaZine – spread editor with image pool, sheet list and settings](docs/images/lumazine.png)
 
+LumaZine comes, like LumaPrint, with **two user interfaces on the same core**: the cross-desktop egui application `lumazine` and the native **KDE Plasma** application `lumazine-kde` (Qt 6 / KDE Frameworks 6: KDE menus, docks, shortcuts and colour schemes). Both open the same project files and share their settings.
+
+![LumaZine for KDE Plasma (lumazine-kde)](docs/images/lumazine-kde.png)
+*`lumazine-kde` – the native KDE Plasma interface*
+
 ## LumaPrint and LumaZine
 
 LumaZine and [LumaPrint](https://github.com/colorcube/lumaprint) are two apps of one family with different jobs:
@@ -61,6 +66,9 @@ Install the `.deb` or `.rpm` package from [GitHub Releases](https://github.com/c
 ```bash
 sudo dnf install ./lumazine-*.x86_64.rpm      # Fedora / openSUSE
 sudo apt install ./lumazine_*_amd64.deb       # Debian / Ubuntu
+
+# KDE Plasma interface on Fedora 45 (.rpm):
+sudo dnf install ./lumazine-kde-*.fc45.x86_64.rpm
 ```
 
 Or build and start from a source checkout:
@@ -70,6 +78,21 @@ cargo run --release -p lumazine
 
 ./bin/install-desktop              # builds --release and installs into ~/.local/{bin,share}
 ./bin/install-desktop --uninstall  # removes the installed files
+```
+
+**Native KDE Plasma interface (`lumazine-kde`, optional):** built with CMake, which builds the Rust core (`lumazine-ffi`) through cargo and takes the Qt parts shared with `lumaprint-kde` from LumaPrint's `kde/common`. Needs CMake, a C++20 compiler, Qt 6.6+ and the KDE Frameworks 6 development packages:
+
+```bash
+# Fedora
+sudo dnf install gcc-c++ cmake ninja-build qt6-qtbase-devel kf6-kxmlgui-devel kf6-kconfigwidgets-devel \
+    kf6-kcolorscheme-devel kf6-kcoreaddons-devel kf6-ki18n-devel kf6-kwidgetsaddons-devel
+
+cmake -S . -B target/kde -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build target/kde                     # binary: target/kde/lumazine-kde
+./target/kde/lumazine-kde                    # start (a project, or photos and folders as arguments)
+
+scripts/install-kde-local.sh                 # installs into ~/.local (PREFIX=… for elsewhere)
+scripts/uninstall-kde-local.sh
 ```
 
 ### 3. A first zine
@@ -110,6 +133,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 **Screenshots for checking the UI:** `lumazine --screenshot text|textpanel|menu-file|menu-edit|menu-view|menu-pages|menu-image|menu-settings|menu-help|image|layouts|styles|output|calibration|notices file.ppm [photo]` shows the cover with an edited text box (`textpanel`: with the *Aa…* panel open; `menu-…`: with a menu open) or a selected image frame (with `photo` in it; `layouts` with the *Layout* tab, `styles` with a format style chosen, `output` with the *Output* tab, `calibration` with the duplex calibration dialog, `notices` with an information and an error notice), saves the window as PPM and quits.
 
+**Screenshots of `lumazine-kde`:** `LUMAZINE_KDE_DEMO=<folder with photos> LUMAZINE_KDE_SCENE=text|image|sheets|format|output|calibration LUMAZINE_KDE_SNAPSHOT=<dir> target/kde/lumazine-kde` builds a demo zine, saves `window.png` (and `dialog.png` with the calibration dialog) into `<dir>` and quits.
+
 **Architecture (`L0 → L6`):**
 
 - **L0 / L4 (shared with LumaPrint):** `lumaprint-geom`, `lumaprint-color`, `lumaprint-cms` (LittleCMS 2, 16-bit), `lumaprint-codecs`, `lumaprint-cups`, `lumaprint-doc`, `lumaprint-text`, `lumaprint-i18n`, `lumaprint-ui-kit`
@@ -118,7 +143,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 - **L2 `lumazine-impose`:** saddle-stitch imposition, sheet centring, mark space check, manual duplex passes and calibration sheet
 - **L3 `lumazine-render`:** multithreaded 16-bit renderer with ICC / soft proof pipeline, text and marks
 - **L5 `lumazine-engine`:** `ZineSession`, commands with undo / redo, CUPS print passes
+- **L6 `lumazine-shell`:** toolkit-independent shell logic shared by the egui and KDE interfaces (selection, canvas interaction, text editing, drop rules, panel view models)
 - **L6 `lumazine-ui-egui`, `lumazine`, `lumazine-cli`:** desktop app (`egui` / `eframe`) and command line
+- **L6 `lumazine-ffi` + [`apps/lumazine-kde`](apps/lumazine-kde):** C ABI of the core and the native KDE Plasma / Qt 6 interface (built with CMake; the Qt parts shared with `lumaprint-kde` come from LumaPrint's `kde/common`)
 
 ## License
 

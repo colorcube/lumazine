@@ -18,3 +18,8 @@ First public, experimental version.
 - Sheets printed with a margin go to CUPS cut to the PPD's imageable area, as in LumaPrint; the whole sheet was spread over several pages and shifted by the margin.
 - `lumazine-cli`: new, validate, impose, render-sheets, export-calibration, print-calibration, print.
 - Desktop entry, AppStream metainfo, `.lumazine` file type, `.deb` / `.rpm` / `.tar.gz` packages.
+- Spreads move in the sheet list: drag a card onto another (KDE) or use *Move left / Move right* in its context menu; the cover stays first, undo puts them back.
+- Sheet list: a placed photo is grabbed on its visible part only (a click on the white rest of a frame no longer picks it up) and, in the KDE version, goes with the pointer as a thumbnail while it is dragged to another frame.
+- *Settings → Calibrate screen size…* (was *Calibrate screen…*).
+- *View → Workspace background* as in LumaPrint (dark, medium, light grey, white); the egui version keeps the theme's colour until one is chosen.
+- Native KDE Plasma interface `lumazine-kde` (Qt 6 / KDE Frameworks 6), like `lumaprint-kde`: KDE menus, toolbar, docks, shortcuts and colour schemes; a wide-gamut, 10-bit canvas tagged with the monitor's colour space under Wayland; text edited on the page; the same projects and settings as `lumazine`. Built with CMake (`scripts/install-kde-local.sh`); Fedora `.rpm` `lumazine-kde`. The toolkit-independent shell logic moved into `lumazine-shell`, the C ABI is `lumazine-ffi`, the translations are `lumazine-i18n`. Pool rows, sheet list cards and the base of the canvas (zoom, rulers, notice) are shared with `lumaprint-kde` (LumaPrint's `kde/common`).
