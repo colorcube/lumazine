@@ -42,6 +42,7 @@ int main(int argc, char** argv) {
     about.addAuthor(QStringLiteral("René Fritz"));
     about.setDesktopFileName(QStringLiteral("de.colorcube.lumazine-kde"));
     KAboutData::setApplicationData(about);
+    lumaprint::takeOverRenamedColorScheme();
     QApplication::setWindowIcon(
         QIcon::fromTheme(QStringLiteral("de.colorcube.lumazine"), QIcon(QStringLiteral(":/icons/lumazine.svg"))));
 
