@@ -555,7 +555,7 @@ void MainWindow::createCanvas() {
     m_container->setAcceptDrops(true);
     m_container->setMinimumSize(320, 240);
     m_container->installEventFilter(this);
-    m_canvas->setDragFallback(this);
+    m_canvas->setDragFallback(this, m_workArea);
     connect(m_canvas, &CanvasWindow::noticeClosed, this, [this] {
         m_noticeTimer.stop();
         m_noticeText.clear();
