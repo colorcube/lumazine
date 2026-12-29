@@ -15,8 +15,8 @@
     )
 )]
 
-pub mod i18n;
 pub use lumaprint_ui_kit::theme;
+pub use lumazine_i18n as i18n;
 
 use egui::{
     Align2, Color32, ColorImage, Context, CornerRadius, FontId, Key, Pos2, Rect, RichText, Sense,
@@ -25,7 +25,6 @@ use egui::{
 use i18n::tr;
 use lumaprint_cms::{IccProfile, RenderingIntent};
 use lumaprint_color::ImageBuffer16;
-use lumaprint_doc::PrinterSettings;
 use lumaprint_geom::{
     AxisAlign, DisplayUnit, RectMm, SizeMm, frame_pan_after_drag, frame_zoom_after_wheel,
     place_image_in_frame,
@@ -61,7 +60,8 @@ use lumazine_doc::{
 };
 use lumazine_engine::{ZineCommand, ZineSession};
 use lumazine_grid::{
-    BuiltinTemplate, PageSide, is_gutter_crossing_allowed, layout_frames, project_grid_rect_mm,
+    BuiltinTemplate, GridHandle, PageSide, grid_move_candidate as compute_grid_move_candidate,
+    grid_resize_candidate, is_gutter_crossing_allowed, layout_frames, project_grid_rect_mm,
     snap_point_mm_to_grid_cell, solve_spread_layout,
 };
 use lumazine_impose::{
@@ -150,6 +150,10 @@ struct UserSettings {
     default_image_fit: ImageFit,
     #[serde(default)]
     grid_view_style: GridViewStyle,
+    /// *View → Workspace background* (`None`: the theme's canvas colour). The KDE shell reads
+    /// the same key.
+    #[serde(default)]
+    canvas_backdrop: Option<lumaprint_doc::CanvasBackdropTone>,
     /// Theme as [`ThemeKind::settings_key`] (language-independent, same as LumaPrint).
     #[serde(default)]
     ui_theme: Option<String>,
@@ -189,6 +193,7 @@ impl Default for UserSettings {
         Self {
             default_image_fit: ImageFit::Fit,
             grid_view_style: GridViewStyle::Blocks,
+            canvas_backdrop: None,
             ui_theme: None,
             ui_scale: 1.0,
             pool_position: FilmstripPosition::default(),
@@ -276,6 +281,7 @@ pub struct LumaZineApp {
     pub ui_scale: f32,
     pub default_image_fit: ImageFit,
     pub grid_view_style: GridViewStyle,
+    pub canvas_backdrop: Option<lumaprint_doc::CanvasBackdropTone>,
     pub canvas_mode: CanvasMode,
     pub settings_tab: SettingsTab,
     /// Zoom and pan of the canvas: Fit (default) or real size (`100 %` = paper size).
@@ -450,15 +456,7 @@ impl LumaZineApp {
         let lang = Self::init_language();
         let default_image_fit = saved.default_image_fit;
         let grid_view_style = saved.grid_view_style;
-        let mut project = build_starter_project();
-        project.default_image_fit = default_image_fit;
-        for spread in &mut project.spreads {
-            for slot in &mut spread.image_slots {
-                if slot.asset_id.is_none() {
-                    slot.fit = default_image_fit;
-                }
-            }
-        }
+        let project = lumazine_engine::starter_project(default_image_fit);
         let mut session = ZineSession::new(project);
         session.refresh_printers();
         let theme_kind = saved
@@ -480,6 +478,7 @@ impl LumaZineApp {
             ui_scale,
             default_image_fit,
             grid_view_style,
+            canvas_backdrop: saved.canvas_backdrop,
             canvas_mode: CanvasMode::SpreadEditor,
             settings_tab: SettingsTab::Format,
             view: CanvasView::default(),
@@ -544,6 +543,7 @@ impl LumaZineApp {
         let settings = UserSettings {
             default_image_fit: self.default_image_fit,
             grid_view_style: self.grid_view_style,
+            canvas_backdrop: self.canvas_backdrop,
             ui_theme: Some(self.theme_kind.settings_key()),
             ui_scale: self.ui_scale,
             pool_position: self.dock.pool,
@@ -692,16 +692,7 @@ impl LumaZineApp {
     }
 
     fn action_new_project(&mut self) {
-        let mut proj = build_starter_project();
-        proj.default_image_fit = self.default_image_fit;
-        for spread in &mut proj.spreads {
-            for slot in &mut spread.image_slots {
-                if slot.asset_id.is_none() {
-                    slot.fit = self.default_image_fit;
-                }
-            }
-        }
-        self.session = ZineSession::new(proj);
+        self.session = ZineSession::new(lumazine_engine::starter_project(self.default_image_fit));
         self.session.refresh_printers();
         self.project_path = None;
         self.active_spread = 0;
@@ -2112,6 +2103,21 @@ impl LumaZineApp {
                         }
 
                         ui.separator();
+                        menu_sub(ui, "", tr!("Workspace background"), |ui| {
+                            use lumaprint_doc::CanvasBackdropTone;
+                            for tone in CanvasBackdropTone::ALL {
+                                let lbl = match tone {
+                                    CanvasBackdropTone::DarkGray => tr!("Dark gray (default)"),
+                                    CanvasBackdropTone::MediumGray => tr!("Medium gray"),
+                                    CanvasBackdropTone::LightGray => tr!("Light gray"),
+                                    CanvasBackdropTone::White => tr!("White"),
+                                };
+                                if menu_radio(ui, self.canvas_backdrop == Some(tone), lbl, "") {
+                                    self.canvas_backdrop = Some(tone);
+                                    self.save_user_settings();
+                                }
+                            }
+                        });
                         // Panels: show/hide (F8–F10) and where they sit.
                         menu_sub(ui, "", tr!("Panels"), |ui| {
                             self.dock.view_menu_entries(ui, tr!("Settings"));
@@ -2196,7 +2202,7 @@ impl LumaZineApp {
                                 }
                             }
                         });
-                        if menu_entry(ui, "", tr!("Calibrate screen…"), "") {
+                        if menu_entry(ui, "", tr!("Calibrate screen size…"), "") {
                             self.show_screen_calibration = true;
                         }
                         if menu_entry(ui, "", tr!("Duplex calibration…"), "") {
@@ -2588,6 +2594,9 @@ impl LumaZineApp {
                     // Image frames on the thumbnail: drag a photo onto another one to swap.
                     let thumb_size = this.spread_thumb_textures.get(&idx).map(|t| t.size_vec2());
                     let first_slot = this.last_card_slot_rects.len();
+                    // Where a placed photo can be grabbed: its visible part, not the whole frame
+                    // (a fitted photo leaves part of the frame white).
+                    let mut grab_rects: Vec<(SlotId, Rect, AssetId)> = Vec::new();
                     if let (Some(size), Some(solved)) =
                         (thumb_size, solve_spread_layout(&this.session.project, idx))
                     {
@@ -2596,7 +2605,7 @@ impl LumaZineApp {
                         let sy = thumb.height() / solved.spread_height_mm.max(1.0) as f32;
                         let spread = &this.session.project.spreads[idx];
                         for sr in &solved.image_rects {
-                            let r = Rect::from_min_size(
+                            let frame = Rect::from_min_size(
                                 thumb.min
                                     + Vec2::new(
                                         sr.rect_mm.x_mm as f32 * sx,
@@ -2606,21 +2615,25 @@ impl LumaZineApp {
                                     sr.rect_mm.width_mm as f32 * sx,
                                     sr.rect_mm.height_mm as f32 * sy,
                                 ),
-                            )
-                            .intersect(thumb);
-                            let asset = spread.find_image_slot(sr.slot_id).and_then(|s| s.asset_id);
+                            );
+                            let r = frame.intersect(thumb);
+                            let image_slot = spread.find_image_slot(sr.slot_id);
+                            let asset = image_slot.and_then(|s| s.asset_id);
+                            if let (Some(slot), Some(asset_id)) = (image_slot, asset)
+                                && let Some(photo) = this.slot_image_screen_rect(slot, frame)
+                            {
+                                grab_rects.push((sr.slot_id, photo.intersect(r), asset_id));
+                            }
                             this.last_card_slot_rects.push((idx, sr.slot_id, r, asset));
                         }
                     }
                     if card_resp.drag_started()
                         && let Some(pos) = ui.input(|i| i.pointer.press_origin())
-                        && let Some(&(spread_index, slot_id, _, Some(asset_id))) = this
-                            .last_card_slot_rects[first_slot..]
-                            .iter()
-                            .find(|(_, _, r, _)| r.contains(pos))
+                        && let Some(&(slot_id, _, asset_id)) =
+                            grab_rects.iter().find(|(_, r, _)| r.contains(pos))
                     {
                         this.active_drag = Some(DragPayload::SlotImage {
-                            spread_index,
+                            spread_index: idx,
                             slot_id,
                             asset_id,
                         });
@@ -2745,8 +2758,11 @@ impl LumaZineApp {
 
     fn draw_central_canvas(&mut self, ctx: &Context) {
         let t = self.tokens;
-        // Canvas surround of the theme (like LumaPrint).
-        let canvas_backdrop = t.canvas;
+        // Canvas surround: the chosen workspace background, else the theme's.
+        let canvas_backdrop = self.canvas_backdrop.map_or(t.canvas, |tone| {
+            let c = tone.rgb8();
+            Color32::from_rgb(c.r, c.g, c.b)
+        });
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(canvas_backdrop))
             .show(ctx, |ui| {
@@ -5150,7 +5166,7 @@ impl LumaZineApp {
                         self.session.refresh_printers();
                     } else {
                         let mut s = settings.clone();
-                        apply_printer_action(&mut s, action, &self.session.printers);
+                        lumaprint_printer_view::apply(&mut s, action, &self.session.printers);
                         let mut p = paper.clone();
                         p.set_printer_settings(&s);
                         next = Some(p);
@@ -5668,57 +5684,6 @@ fn draw_spread_grid_overlay(
     }
 }
 
-fn build_starter_project() -> ZineProject {
-    let geom = ZineGeometry::default();
-    let mut proj = ZineProject::new("Fine Art Zine", geom, 12).unwrap_or_else(|_| ZineProject {
-        schema_version: lumazine_doc::ZINE_SCHEMA_VERSION,
-        title: String::from("Fine Art Zine"),
-        author: String::new(),
-        geometry: ZineGeometry::default(),
-        page_count: 4,
-        page_grid_cols: lumazine_doc::DEFAULT_PAGE_GRID_COLS,
-        page_grid_rows: lumazine_doc::DEFAULT_PAGE_GRID_ROWS,
-        default_margins: lumazine_doc::PageMarginsMm::default(),
-        default_image_fit: ImageFit::default(),
-        gutter_rule: GutterRule::OnlyCenterSpread,
-        spreads: vec![
-            lumazine_doc::Spread::empty(4, 1),
-            lumazine_doc::Spread::empty(2, 3),
-        ],
-        next_slot_id: 1,
-        photo_pool: lumazine_doc::PhotoPool::default(),
-        print_setup: lumazine_doc::PrintSetup::default(),
-        text_styles: lumazine_doc::default_text_styles(),
-    });
-    let _ = lumazine_grid::apply_page_template(
-        &mut proj,
-        0,
-        PageSide::Right,
-        BuiltinTemplate::CoverClassicTitle,
-    );
-    let _ = lumazine_grid::apply_page_template(
-        &mut proj,
-        0,
-        PageSide::Left,
-        BuiltinTemplate::ColophonPage,
-    );
-    for idx in 1..proj.spreads.len() {
-        let _ = lumazine_grid::apply_page_template(
-            &mut proj,
-            idx,
-            PageSide::Left,
-            BuiltinTemplate::SingleClassic,
-        );
-        let _ = lumazine_grid::apply_page_template(
-            &mut proj,
-            idx,
-            PageSide::Right,
-            BuiltinTemplate::SingleClassic,
-        );
-    }
-    proj
-}
-
 fn buffer16_to_color_image(buf: &ImageBuffer16) -> ColorImage {
     let rgb8 = buf.to_rgb8_vec();
     ColorImage::from_rgb([buf.width as usize, buf.height as usize], &rgb8)
@@ -5838,9 +5803,10 @@ fn paint_move_arrows(p: &egui::Painter, c: Pos2, r: f32, color: Color32) {
     }
 }
 
-/// Computes the snapped target `GridRect` during an interactive 8-handle resize.
-/// When gutter-crossing is forbidden, only the horizontal edge is clamped at the spine so
-/// vertical resizing never stalls when dragging diagonally across the fold.
+/// Computes the snapped target `GridRect` during an interactive 8-handle resize
+/// ([`lumazine_grid::grid_resize_candidate`]). When gutter-crossing is forbidden, only the
+/// horizontal edge is clamped at the spine so vertical resizing never stalls when dragging
+/// diagonally across the fold.
 fn compute_grid_resize_candidate(
     orig: GridRect,
     handle: ResizeHandle,
@@ -5850,144 +5816,17 @@ fn compute_grid_resize_candidate(
     page_rows: u8,
     allow_gutter: bool,
 ) -> GridRect {
-    let max_c = page_cols.saturating_mul(2);
-    let orig_r = orig.col.saturating_add(orig.col_span);
-    let orig_b = orig.row.saturating_add(orig.row_span);
-    let (mut c0, mut c1, r0, r1) = match handle {
-        ResizeHandle::Nw => (
-            cc.min(orig_r.saturating_sub(1)),
-            orig_r,
-            cr.min(orig_b.saturating_sub(1)),
-            orig_b,
-        ),
-        ResizeHandle::Ne => (
-            orig.col,
-            cc.saturating_add(1).clamp(orig.col + 1, max_c),
-            cr.min(orig_b.saturating_sub(1)),
-            orig_b,
-        ),
-        ResizeHandle::Sw => (
-            cc.min(orig_r.saturating_sub(1)),
-            orig_r,
-            orig.row,
-            cr.saturating_add(1).clamp(orig.row + 1, page_rows),
-        ),
-        ResizeHandle::Se => (
-            orig.col,
-            cc.saturating_add(1).clamp(orig.col + 1, max_c),
-            orig.row,
-            cr.saturating_add(1).clamp(orig.row + 1, page_rows),
-        ),
-        ResizeHandle::N => (orig.col, orig_r, cr.min(orig_b.saturating_sub(1)), orig_b),
-        ResizeHandle::S => (
-            orig.col,
-            orig_r,
-            orig.row,
-            cr.saturating_add(1).clamp(orig.row + 1, page_rows),
-        ),
-        ResizeHandle::W => (cc.min(orig_r.saturating_sub(1)), orig_r, orig.row, orig_b),
-        ResizeHandle::E => (
-            orig.col,
-            cc.saturating_add(1).clamp(orig.col + 1, max_c),
-            orig.row,
-            orig_b,
-        ),
+    let handle = match handle {
+        ResizeHandle::Nw => GridHandle::Nw,
+        ResizeHandle::Ne => GridHandle::Ne,
+        ResizeHandle::Sw => GridHandle::Sw,
+        ResizeHandle::Se => GridHandle::Se,
+        ResizeHandle::N => GridHandle::N,
+        ResizeHandle::S => GridHandle::S,
+        ResizeHandle::W => GridHandle::W,
+        ResizeHandle::E => GridHandle::E,
     };
-
-    if !allow_gutter && c0 < page_cols && c1 > page_cols {
-        if orig.col < page_cols {
-            c1 = page_cols.max(c0.saturating_add(1));
-        } else {
-            c0 = page_cols.min(c1.saturating_sub(1));
-        }
-    }
-
-    GridRect::new(
-        c0,
-        r0,
-        c1.saturating_sub(c0).max(1),
-        r1.saturating_sub(r0).max(1),
-    )
-}
-
-/// Computes the snapped target `GridRect` during an interactive move using continuous millimeter
-/// displacement (`cur_mm - grab_mm`). This ensures:
-/// 1. Grabbing the `✥` handle above a frame (even inside the top margin) can always reach row `0`.
-/// 2. Moving horizontally across the center spine never freezes vertical motion or stutters.
-#[allow(clippy::too_many_arguments)]
-fn compute_grid_move_candidate(
-    orig: GridRect,
-    orig_rect_mm: lumaprint_geom::RectMm,
-    grab_mm: (f64, f64),
-    cur_mm: (f64, f64),
-    geom: &ZineGeometry,
-    margins: lumazine_doc::PageMarginsMm,
-    page_cols: u8,
-    page_rows: u8,
-    allow_gutter: bool,
-) -> GridRect {
-    let trim_w = geom.trim_size.width_mm.max(1.0);
-    let trim_h = geom.trim_size.height_mm.max(1.0);
-    let cols_f = f64::from(page_cols.max(1));
-    let rows_f = f64::from(page_rows.max(1));
-    let max_c = page_cols.saturating_mul(2);
-
-    let left_area_x0 = margins.outer_mm;
-    let right_area_x0 = trim_w + margins.inner_gutter_mm;
-    let area_w = (trim_w - margins.outer_mm - margins.inner_gutter_mm).max(1.0);
-    let cell_w_mm = (area_w / cols_f).max(0.1);
-
-    let area_y0 = margins.top_mm;
-    let area_h = (trim_h - margins.top_mm - margins.bottom_mm).max(1.0);
-    let cell_h_mm = (area_h / rows_f).max(0.1);
-
-    let dx_mm = cur_mm.0 - grab_mm.0;
-    let dy_mm = cur_mm.1 - grab_mm.1;
-
-    // Vertical: uniform continuous grid across 0..page_rows (zero margin deadzone, always reaches row 0)
-    let orig_y_grid = area_y0 + (f64::from(orig.row) / rows_f) * area_h;
-    let target_y_grid = orig_y_grid + dy_mm;
-    let max_r = f64::from(page_rows.saturating_sub(orig.row_span));
-    let new_r = ((target_y_grid - area_y0) / cell_h_mm)
-        .round()
-        .clamp(0.0, max_r) as u8;
-
-    // Horizontal: continuous mm displacement projected onto left/right page grid without spine deadzone
-    let orig_x_grid = if orig.col < page_cols {
-        left_area_x0 + (f64::from(orig.col) / cols_f) * area_w
-    } else {
-        right_area_x0 + (f64::from(orig.col.saturating_sub(page_cols)) / cols_f) * area_w
-    };
-    let target_x_grid = orig_x_grid + dx_mm;
-    let target_center_x = orig_rect_mm.x_mm + orig_rect_mm.width_mm * 0.5 + dx_mm;
-
-    let new_c = if !allow_gutter && orig.col_span <= page_cols {
-        let max_page_c = f64::from(page_cols.saturating_sub(orig.col_span));
-        if target_center_x < trim_w {
-            ((target_x_grid - left_area_x0) / cell_w_mm)
-                .round()
-                .clamp(0.0, max_page_c) as u8
-        } else {
-            let rc = ((target_x_grid - right_area_x0) / cell_w_mm)
-                .round()
-                .clamp(0.0, max_page_c) as u8;
-            page_cols.saturating_add(rc)
-        }
-    } else {
-        let raw_c = if target_x_grid < trim_w {
-            ((target_x_grid - left_area_x0) / cell_w_mm)
-                .round()
-                .clamp(0.0, f64::from(page_cols)) as u8
-        } else {
-            let rc = ((target_x_grid - right_area_x0) / cell_w_mm)
-                .round()
-                .clamp(0.0, f64::from(page_cols)) as u8;
-            page_cols.saturating_add(rc)
-        };
-        raw_c.min(max_c.saturating_sub(orig.col_span))
-    };
-
-    GridRect::new(new_c, new_r, orig.col_span, orig.row_span)
+    grid_resize_candidate(orig, handle, cc, cr, page_cols, page_rows, allow_gutter)
 }
 
 /// One row of the text style list: the full width, name left, number of text boxes right.
@@ -6033,58 +5872,6 @@ fn style_list_row(
 /// Applies a change of the printer settings section to `settings` like LumaPrint (driver
 /// defaults of a new queue, media with its paper feed, media constraints), without LumaPrint's
 /// colour management and custom media.
-fn apply_printer_action(
-    settings: &mut PrinterSettings,
-    action: PrinterSettingsAction,
-    printers: &[lumaprint_cups::SystemPrinter],
-) {
-    let printer = |queue: &str| printers.iter().find(|p| p.queue_name == queue);
-    match action {
-        PrinterSettingsAction::SelectQueue(queue) => {
-            if let Some(sp) = printer(&queue) {
-                let caps = &sp.capabilities;
-                settings.select_queue(
-                    queue,
-                    caps.default_page_size(),
-                    caps.default_media_type(),
-                    caps.default_input_slot(),
-                    caps.default_resolution(),
-                );
-            } else {
-                settings.printer_queue = queue;
-            }
-        }
-        PrinterSettingsAction::SetMediaKey(key) => {
-            if let Some(media) = lumaprint_doc::find_media_type(&key) {
-                settings.set_builtin_media(media);
-            } else {
-                settings.media_key = key;
-            }
-        }
-        PrinterSettingsAction::SetPaperSizeKey(key) => settings.paper_size_key = key,
-        PrinterSettingsAction::SetInputSlotKey(slot) => settings.set_input_slot_key(slot),
-        PrinterSettingsAction::SetPaperSource { source, borderless } => {
-            settings.set_paper_source(source, borderless);
-        }
-        PrinterSettingsAction::SetResolutionKey(res) => settings.resolution_key = res,
-        PrinterSettingsAction::SetPrintQuality(q) => settings.set_print_quality(q),
-        PrinterSettingsAction::SetDetailed(d) => settings.detailed = d,
-        PrinterSettingsAction::RefreshPrinters => {}
-    }
-    let fallback = printer(&settings.printer_queue)
-        .and_then(|sp| {
-            let caps = &sp.capabilities;
-            caps.resolutions
-                .iter()
-                .find(|r| r.code.eq_ignore_ascii_case("Max"))
-                .map(|r| r.code.clone())
-                .or_else(|| Some(caps.default_resolution()))
-        })
-        .unwrap_or_else(|| String::from("Max"));
-    let media = settings.media_key.clone();
-    settings.apply_media_constraints(&media, || fallback);
-}
-
 fn intent_label(intent: RenderingIntent) -> &'static str {
     match intent {
         RenderingIntent::Perceptual => tr!("Perceptual"),
@@ -6146,7 +5933,7 @@ mod tests {
 
     #[test]
     fn move_handle_above_frame_can_always_move_into_top_grid_row_and_across_spine() {
-        let geom = build_starter_project().geometry;
+        let geom = lumazine_engine::starter_project(ImageFit::Fit).geometry;
         let margins = lumazine_doc::PageMarginsMm::default();
         let orig = GridRect::new(2, 1, 6, 6);
         let orig_mm = project_grid_rect_mm(orig, BleedEdges::NONE, &geom, margins, 12, 12);
@@ -6217,6 +6004,7 @@ mod tests {
         let s = UserSettings {
             default_image_fit: ImageFit::Fill,
             grid_view_style: GridViewStyle::DashedLines,
+            canvas_backdrop: Some(lumaprint_doc::CanvasBackdropTone::LightGray),
             ui_theme: Some(ThemeKind::BreezeDark.settings_key()),
             ui_scale: 1.1,
             pool_position: FilmstripPosition::RightTabbed,
@@ -6242,7 +6030,7 @@ mod tests {
         assert!(dock.left_collapsed && dock.right_shows_pool());
 
         // Verify AssignPhoto applies project.default_image_fit for both Fit and Fill
-        let mut proj = build_starter_project();
+        let mut proj = lumazine_engine::starter_project(ImageFit::Fit);
         let slot_id = proj.spreads[0].image_slots[0].id;
         let asset_id = AssetId(42);
         proj.default_image_fit = ImageFit::Fit;

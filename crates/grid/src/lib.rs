@@ -890,6 +890,205 @@ fn page_template_specs(
     }
 }
 
+// ------------------------------------------------------------------ interactive frame drags
+
+/// A handle of a selected frame: corners and edge midpoints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GridHandle {
+    Nw,
+    Ne,
+    Sw,
+    Se,
+    N,
+    S,
+    W,
+    E,
+}
+
+impl GridHandle {
+    pub const ALL: [Self; 8] = [
+        Self::Nw,
+        Self::Ne,
+        Self::Sw,
+        Self::Se,
+        Self::N,
+        Self::S,
+        Self::W,
+        Self::E,
+    ];
+
+    /// Position of the handle on `rect` (any unit).
+    #[must_use]
+    pub fn position(self, rect: RectMm) -> (f64, f64) {
+        let (l, t) = (rect.x_mm, rect.y_mm);
+        let (r, b) = (rect.x_mm + rect.width_mm, rect.y_mm + rect.height_mm);
+        let (cx, cy) = (l + rect.width_mm * 0.5, t + rect.height_mm * 0.5);
+        match self {
+            Self::Nw => (l, t),
+            Self::Ne => (r, t),
+            Self::Sw => (l, b),
+            Self::Se => (r, b),
+            Self::N => (cx, t),
+            Self::S => (cx, b),
+            Self::W => (l, cy),
+            Self::E => (r, cy),
+        }
+    }
+}
+
+/// The grid rectangle a frame `orig` gets while its `handle` is dragged to cell `(cc, cr)`:
+/// at least one cell, inside the spread, and not across the spine unless `allow_gutter`.
+#[must_use]
+pub fn grid_resize_candidate(
+    orig: GridRect,
+    handle: GridHandle,
+    cc: u8,
+    cr: u8,
+    page_cols: u8,
+    page_rows: u8,
+    allow_gutter: bool,
+) -> GridRect {
+    let max_c = page_cols.saturating_mul(2);
+    let orig_r = orig.col.saturating_add(orig.col_span);
+    let orig_b = orig.row.saturating_add(orig.row_span);
+    let (mut c0, mut c1, r0, r1) = match handle {
+        GridHandle::Nw => (
+            cc.min(orig_r.saturating_sub(1)),
+            orig_r,
+            cr.min(orig_b.saturating_sub(1)),
+            orig_b,
+        ),
+        GridHandle::Ne => (
+            orig.col,
+            cc.saturating_add(1).clamp(orig.col + 1, max_c),
+            cr.min(orig_b.saturating_sub(1)),
+            orig_b,
+        ),
+        GridHandle::Sw => (
+            cc.min(orig_r.saturating_sub(1)),
+            orig_r,
+            orig.row,
+            cr.saturating_add(1).clamp(orig.row + 1, page_rows),
+        ),
+        GridHandle::Se => (
+            orig.col,
+            cc.saturating_add(1).clamp(orig.col + 1, max_c),
+            orig.row,
+            cr.saturating_add(1).clamp(orig.row + 1, page_rows),
+        ),
+        GridHandle::N => (orig.col, orig_r, cr.min(orig_b.saturating_sub(1)), orig_b),
+        GridHandle::S => (
+            orig.col,
+            orig_r,
+            orig.row,
+            cr.saturating_add(1).clamp(orig.row + 1, page_rows),
+        ),
+        GridHandle::W => (cc.min(orig_r.saturating_sub(1)), orig_r, orig.row, orig_b),
+        GridHandle::E => (
+            orig.col,
+            cc.saturating_add(1).clamp(orig.col + 1, max_c),
+            orig.row,
+            orig_b,
+        ),
+    };
+
+    if !allow_gutter && c0 < page_cols && c1 > page_cols {
+        if orig.col < page_cols {
+            c1 = page_cols.max(c0.saturating_add(1));
+        } else {
+            c0 = page_cols.min(c1.saturating_sub(1));
+        }
+    }
+
+    GridRect::new(
+        c0,
+        r0,
+        c1.saturating_sub(c0).max(1),
+        r1.saturating_sub(r0).max(1),
+    )
+}
+
+/// Computes the snapped target `GridRect` during an interactive move using continuous millimeter
+/// displacement (`cur_mm - grab_mm`). This ensures:
+/// 1. Grabbing the `✥` handle above a frame (even inside the top margin) can always reach row `0`.
+/// 2. Moving horizontally across the center spine never freezes vertical motion or stutters.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn grid_move_candidate(
+    orig: GridRect,
+    orig_rect_mm: RectMm,
+    grab_mm: (f64, f64),
+    cur_mm: (f64, f64),
+    geom: &ZineGeometry,
+    margins: PageMarginsMm,
+    page_cols: u8,
+    page_rows: u8,
+    allow_gutter: bool,
+) -> GridRect {
+    let trim_w = geom.trim_size.width_mm.max(1.0);
+    let trim_h = geom.trim_size.height_mm.max(1.0);
+    let cols_f = f64::from(page_cols.max(1));
+    let rows_f = f64::from(page_rows.max(1));
+    let max_c = page_cols.saturating_mul(2);
+
+    let left_area_x0 = margins.outer_mm;
+    let right_area_x0 = trim_w + margins.inner_gutter_mm;
+    let area_w = (trim_w - margins.outer_mm - margins.inner_gutter_mm).max(1.0);
+    let cell_w_mm = (area_w / cols_f).max(0.1);
+
+    let area_y0 = margins.top_mm;
+    let area_h = (trim_h - margins.top_mm - margins.bottom_mm).max(1.0);
+    let cell_h_mm = (area_h / rows_f).max(0.1);
+
+    let dx_mm = cur_mm.0 - grab_mm.0;
+    let dy_mm = cur_mm.1 - grab_mm.1;
+
+    // Vertical: uniform continuous grid across 0..page_rows (zero margin deadzone, always reaches row 0)
+    let orig_y_grid = area_y0 + (f64::from(orig.row) / rows_f) * area_h;
+    let target_y_grid = orig_y_grid + dy_mm;
+    let max_r = f64::from(page_rows.saturating_sub(orig.row_span));
+    let new_r = ((target_y_grid - area_y0) / cell_h_mm)
+        .round()
+        .clamp(0.0, max_r) as u8;
+
+    // Horizontal: continuous mm displacement projected onto left/right page grid without spine deadzone
+    let orig_x_grid = if orig.col < page_cols {
+        left_area_x0 + (f64::from(orig.col) / cols_f) * area_w
+    } else {
+        right_area_x0 + (f64::from(orig.col.saturating_sub(page_cols)) / cols_f) * area_w
+    };
+    let target_x_grid = orig_x_grid + dx_mm;
+    let target_center_x = orig_rect_mm.x_mm + orig_rect_mm.width_mm * 0.5 + dx_mm;
+
+    let new_c = if !allow_gutter && orig.col_span <= page_cols {
+        let max_page_c = f64::from(page_cols.saturating_sub(orig.col_span));
+        if target_center_x < trim_w {
+            ((target_x_grid - left_area_x0) / cell_w_mm)
+                .round()
+                .clamp(0.0, max_page_c) as u8
+        } else {
+            let rc = ((target_x_grid - right_area_x0) / cell_w_mm)
+                .round()
+                .clamp(0.0, max_page_c) as u8;
+            page_cols.saturating_add(rc)
+        }
+    } else {
+        let raw_c = if target_x_grid < trim_w {
+            ((target_x_grid - left_area_x0) / cell_w_mm)
+                .round()
+                .clamp(0.0, f64::from(page_cols)) as u8
+        } else {
+            let rc = ((target_x_grid - right_area_x0) / cell_w_mm)
+                .round()
+                .clamp(0.0, f64::from(page_cols)) as u8;
+            page_cols.saturating_add(rc)
+        };
+        raw_c.min(max_c.saturating_sub(orig.col_span))
+    };
+
+    GridRect::new(new_c, new_r, orig.col_span, orig.row_span)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

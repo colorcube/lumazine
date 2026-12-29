@@ -1,0 +1,30 @@
+[package]
+name = "lumazine-shell"
+description = "Toolkit-independent LumaZine shell model for the KDE shell: selection, frame drags on the grid, on-page text editing, view models and panel operations as JSON"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lumaprint-geom = { workspace = true }
+lumaprint-color = { workspace = true }
+lumaprint-cms = { workspace = true }
+lumaprint-cups = { workspace = true }
+lumaprint-doc = { workspace = true }
+lumaprint-i18n = { workspace = true }
+lumaprint-text = { workspace = true }
+lumaprint-printer-view = { workspace = true }
+lumazine-doc = { workspace = true }
+lumazine-grid = { workspace = true }
+lumazine-impose = { workspace = true }
+lumazine-render = { workspace = true }
+lumazine-engine = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

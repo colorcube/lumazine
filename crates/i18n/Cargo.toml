@@ -1,0 +1,13 @@
+[package]
+name = "lumazine-i18n"
+description = "German translations of LumaZine's own UI texts (egui and KDE shells), added to LumaPrint's lumaprint-i18n"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lumaprint-i18n = { workspace = true }

@@ -1,21 +1,27 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/i18n",
     "crates/doc",
     "crates/grid",
     "crates/impose",
     "crates/render",
     "crates/engine",
+    "crates/shell",
+    "crates/ffi",
     "crates/ui-egui",
     "apps/lumazine",
     "apps/lumazine-cli",
 ]
 default-members = [
+    "crates/i18n",
     "crates/doc",
     "crates/grid",
     "crates/impose",
     "crates/render",
     "crates/engine",
+    "crates/shell",
+    "crates/ffi",
     "crates/ui-egui",
     "apps/lumazine",
     "apps/lumazine-cli",
@@ -39,14 +45,18 @@ lumaprint-codecs = { git = "https://github.com/colorcube/lumaprint", branch = "m
 lumaprint-cups = { git = "https://github.com/colorcube/lumaprint", branch = "main" }
 lumaprint-doc = { git = "https://github.com/colorcube/lumaprint", branch = "main" }
 lumaprint-ui-kit = { git = "https://github.com/colorcube/lumaprint", branch = "main" }
+lumaprint-printer-view = { git = "https://github.com/colorcube/lumaprint", branch = "main" }
+lumaprint-wayland-probe = { git = "https://github.com/colorcube/lumaprint", branch = "main" }
 lumaprint-text = { git = "https://github.com/colorcube/lumaprint", branch = "main" }
 
 # Internal LumaZine crates (L1 -> L6)
+lumazine-i18n = { path = "crates/i18n" }
 lumazine-doc = { path = "crates/doc" }
 lumazine-grid = { path = "crates/grid" }
 lumazine-impose = { path = "crates/impose" }
 lumazine-render = { path = "crates/render" }
 lumazine-engine = { path = "crates/engine" }
+lumazine-shell = { path = "crates/shell" }
 lumazine-ui-egui = { path = "crates/ui-egui" }
 
 # External crates (matching local Cargo cache)

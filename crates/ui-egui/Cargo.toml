@@ -11,7 +11,9 @@ workspace = true
 
 [dependencies]
 lumaprint-i18n = { workspace = true }
+lumazine-i18n = { workspace = true }
 lumaprint-ui-kit = { workspace = true }
+lumaprint-printer-view = { workspace = true }
 lumaprint-text = { workspace = true }
 lumaprint-geom = { workspace = true }
 lumaprint-doc = { workspace = true }

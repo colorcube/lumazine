@@ -1829,6 +1829,18 @@ name = "lumaprint-i18n"
 version = "0.2.0"
 
 [[package]]
+name = "lumaprint-printer-view"
+version = "0.2.0"
+dependencies = [
+ "lumaprint-cups",
+ "lumaprint-doc",
+ "lumaprint-geom",
+ "lumaprint-i18n",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "lumaprint-text"
 version = "0.2.0"
 dependencies = [
@@ -1848,9 +1860,18 @@ dependencies = [
  "lumaprint-doc",
  "lumaprint-geom",
  "lumaprint-i18n",
+ "lumaprint-printer-view",
  "lumaprint-text",
  "serde",
  "winit",
+]
+
+[[package]]
+name = "lumaprint-wayland-probe"
+version = "0.2.0"
+dependencies = [
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]
@@ -1908,6 +1929,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lumazine-ffi"
+version = "0.1.0"
+dependencies = [
+ "lumaprint-i18n",
+ "lumaprint-wayland-probe",
+ "lumazine-i18n",
+ "lumazine-shell",
+ "serde_json",
+]
+
+[[package]]
 name = "lumazine-grid"
 version = "0.1.0"
 dependencies = [
@@ -1916,6 +1948,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "lumazine-i18n"
+version = "0.1.0"
+dependencies = [
+ "lumaprint-i18n",
 ]
 
 [[package]]
@@ -1944,6 +1983,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "lumazine-shell"
+version = "0.1.0"
+dependencies = [
+ "lumaprint-cms",
+ "lumaprint-color",
+ "lumaprint-cups",
+ "lumaprint-doc",
+ "lumaprint-geom",
+ "lumaprint-i18n",
+ "lumaprint-printer-view",
+ "lumaprint-text",
+ "lumazine-doc",
+ "lumazine-engine",
+ "lumazine-grid",
+ "lumazine-impose",
+ "lumazine-render",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "lumazine-ui-egui"
 version = "0.1.0"
 dependencies = [
@@ -1955,11 +2016,13 @@ dependencies = [
  "lumaprint-doc",
  "lumaprint-geom",
  "lumaprint-i18n",
+ "lumaprint-printer-view",
  "lumaprint-text",
  "lumaprint-ui-kit",
  "lumazine-doc",
  "lumazine-engine",
  "lumazine-grid",
+ "lumazine-i18n",
  "lumazine-impose",
  "lumazine-render",
  "png",

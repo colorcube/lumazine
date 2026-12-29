@@ -1,4 +1,4 @@
-//! German translations of the texts in `lumazine-ui-egui` (English source text -> German).
+//! German translations of LumaZine's own texts (egui and KDE shells, engine) (English source text -> German).
 
 pub(crate) static DE: &[(&str, &str)] = &[
     ("New Zine", "Neues Zine"),
@@ -20,6 +20,7 @@ pub(crate) static DE: &[(&str, &str)] = &[
         "Alle Bögen als PNG exportieren…",
     ),
     ("Layout grid (12×12)", "Layout-Raster (12×12)"),
+    ("Layout grid", "Layout-Raster"),
     ("Default image fit", "Bild-Standard"),
     (
         "Fit image (entire image visible)",
@@ -381,4 +382,23 @@ pub(crate) static DE: &[(&str, &str)] = &[
         "p. {left}-{right} ({filled}/{total})",
         "S. {left}-{right} ({filled}/{total})",
     ),
+    // lumazine-kde
+    ("&Pages", "&Seiten"),
+    (
+        "Drop a photo on a frame of a spread; drag a placed photo onto another frame to swap; drag a spread onto another to move it",
+        "Foto auf einen Rahmen einer Doppelseite ziehen; ein platziertes Foto auf einen anderen Rahmen ziehen, um zu tauschen; eine Doppelseite auf eine andere ziehen, um sie zu verschieben",
+    ),
+    ("Font", "Schrift"),
+    (
+        "Image section: zoom into the photo (Shift + wheel on the frame)",
+        "Bildausschnitt: in das Foto zoomen (Umschalt + Mausrad auf dem Rahmen)",
+    ),
+    ("Monitor: {space}", "Monitor: {space}"),
+    (
+        "Project file, or photos and folders to add",
+        "Projektdatei, oder Fotos und Ordner zum Hinzufügen",
+    ),
+    ("Viewing light", "Betrachtungslicht"),
+    ("Zoom:", "Zoom:"),
+    ("{n} text boxes", "{n} Textfelder"),
 ];

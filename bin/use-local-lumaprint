@@ -24,7 +24,7 @@ mkdir -p "${PROJECT_ROOT}/.cargo"
 {
     echo "# Written by bin/use-local-lumaprint (untracked): LumaPrint crates from ${LUMAPRINT}."
     echo '[patch."https://github.com/colorcube/lumaprint"]'
-    for crate in i18n geom color cms codecs cups doc ui-kit text; do
+    for crate in i18n geom color cms codecs cups doc ui-kit text printer-view wayland-probe; do
         echo "lumaprint-${crate} = { path = \"${LUMAPRINT}/crates/${crate}\" }"
     done
 } > "${CONFIG}"

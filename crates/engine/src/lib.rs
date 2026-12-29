@@ -89,6 +89,11 @@ pub enum ZineCommand {
     SetGeometry(ZineGeometry),
     AddPages4,
     RemovePages4,
+    /// Moves inner spread `from` to position `to` (the cover stays first).
+    MoveSpread {
+        from: usize,
+        to: usize,
+    },
     SetGutterRule(GutterRule),
     SetDefaultMargins(PageMarginsMm),
     ApplyPageTemplate {
@@ -227,6 +232,63 @@ pub enum ZineCommand {
         spread_index: usize,
         slot_id: SlotId,
     },
+}
+
+/// The project a new zine starts with: 12 pages, cover and colophon on the first spread, one
+/// photo per page on the others; empty frames show their photos with `default_fit`.
+#[must_use]
+pub fn starter_project(default_fit: ImageFit) -> ZineProject {
+    let geom = ZineGeometry::default();
+    let mut proj = ZineProject::new("Fine Art Zine", geom, 12).unwrap_or_else(|_| ZineProject {
+        schema_version: lumazine_doc::ZINE_SCHEMA_VERSION,
+        title: String::from("Fine Art Zine"),
+        author: String::new(),
+        geometry: ZineGeometry::default(),
+        page_count: 4,
+        page_grid_cols: lumazine_doc::DEFAULT_PAGE_GRID_COLS,
+        page_grid_rows: lumazine_doc::DEFAULT_PAGE_GRID_ROWS,
+        default_margins: lumazine_doc::PageMarginsMm::default(),
+        default_image_fit: ImageFit::default(),
+        gutter_rule: GutterRule::OnlyCenterSpread,
+        spreads: vec![
+            lumazine_doc::Spread::empty(4, 1),
+            lumazine_doc::Spread::empty(2, 3),
+        ],
+        next_slot_id: 1,
+        photo_pool: lumazine_doc::PhotoPool::default(),
+        print_setup: lumazine_doc::PrintSetup::default(),
+        text_styles: lumazine_doc::default_text_styles(),
+    });
+    let _ = apply_page_template(
+        &mut proj,
+        0,
+        PageSide::Right,
+        BuiltinTemplate::CoverClassicTitle,
+    );
+    let _ = apply_page_template(&mut proj, 0, PageSide::Left, BuiltinTemplate::ColophonPage);
+    for idx in 1..proj.spreads.len() {
+        let _ = apply_page_template(
+            &mut proj,
+            idx,
+            PageSide::Left,
+            BuiltinTemplate::SingleClassic,
+        );
+        let _ = apply_page_template(
+            &mut proj,
+            idx,
+            PageSide::Right,
+            BuiltinTemplate::SingleClassic,
+        );
+    }
+    proj.default_image_fit = default_fit;
+    for spread in &mut proj.spreads {
+        for slot in &mut spread.image_slots {
+            if slot.asset_id.is_none() {
+                slot.fit = default_fit;
+            }
+        }
+    }
+    proj
 }
 
 /// Active editing & printing session for a LumaZine project.
@@ -968,6 +1030,9 @@ fn apply_command(project: &mut ZineProject, cmd: ZineCommand) -> Result<(), Engi
         }
         ZineCommand::RemovePages4 => {
             project.remove_four_pages()?;
+        }
+        ZineCommand::MoveSpread { from, to } => {
+            project.move_spread(from, to)?;
         }
         ZineCommand::SetGutterRule(rule) => {
             project.gutter_rule = rule;

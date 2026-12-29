@@ -1,10 +1,11 @@
 //! UI translation for LumaZine through LumaPrint's `lumaprint-i18n`: `tr!` is
 //! `lumaprint_i18n::tr!`, the LumaPrint tables translate the texts both apps share, and
-//! [`de::DE`] adds the German translations of the texts only LumaZine uses.
+//! [`de::DE`] adds the German translations of the texts only LumaZine uses (egui shell, KDE
+//! shell model and C++ side, engine).
 
 mod de;
 
-pub(crate) use lumaprint_i18n::tr;
+pub use lumaprint_i18n::tr;
 
 /// Registers LumaZine's German translations with `lumaprint-i18n` (once, at startup).
 pub fn register() {
@@ -14,18 +15,50 @@ pub fn register() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lumaprint_i18n::{Language, german_translation_in_lumaprint, tr_literals};
+    use lumaprint_i18n::{Language, cpp_tr_literals, german_translation_in_lumaprint, tr_literals};
     use std::collections::BTreeSet;
+    use std::path::Path;
+
+    /// The files of `dir` (relative to the workspace root) with one of `extensions`.
+    fn sources(dir: &str, extensions: &[&str]) -> Vec<String> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let Ok(entries) = std::fs::read_dir(root.join(dir)) else {
+            return Vec::new();
+        };
+        let mut files: Vec<_> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| extensions.contains(&e))
+            })
+            .collect();
+        files.sort();
+        files
+            .into_iter()
+            .map(|p| std::fs::read_to_string(p).unwrap_or_default())
+            .collect()
+    }
 
     /// Every `tr!("…")` text in this crate has a German translation, and LumaZine's table
     /// holds no stale entries and none that LumaPrint already translates.
     #[test]
     fn every_ui_text_has_a_german_translation() {
-        // The UI and the texts the engine prints on sheets (duplex calibration).
-        let used: BTreeSet<String> = tr_literals(include_str!("../lib.rs"))
+        // The egui UI, the KDE shell model, the texts the engine prints on sheets (duplex
+        // calibration) and the T("…") texts of the KDE shell.
+        let rust = [
+            "crates/ui-egui/src",
+            "crates/engine/src",
+            "crates/shell/src",
+        ]
+        .into_iter()
+        .flat_map(|d| sources(d, &["rs"]))
+        .flat_map(|src| tr_literals(&src));
+        let cpp = sources("apps/lumazine-kde/src", &["cpp", "h"])
             .into_iter()
-            .chain(tr_literals(include_str!("../../../engine/src/lib.rs")))
-            .collect();
+            .flat_map(|src| cpp_tr_literals(&src));
+        let used: BTreeSet<String> = rust.chain(cpp).collect();
         assert!(used.len() > 100, "found only {} tr! texts", used.len());
 
         let mut keys = BTreeSet::new();

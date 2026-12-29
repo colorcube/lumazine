@@ -46,6 +46,8 @@ pub enum DocError {
     Json(String),
     #[error("unsupported project schema version {0} (supported: {ZINE_SCHEMA_VERSION})")]
     UnsupportedSchemaVersion(u32),
+    #[error("spread {from} cannot move to position {to} (the cover stays first)")]
+    InvalidSpreadMove { from: usize, to: usize },
 }
 
 /// Unique identifier for a photo asset in the project's photo pool.
@@ -1175,6 +1177,19 @@ impl ZineProject {
         Ok(())
     }
 
+    /// Moves inner spread `from` to position `to` (both `1..spreads.len()`); the spreads in
+    /// between shift by one and all page numbers follow. The cover spread (`0`) stays first.
+    pub fn move_spread(&mut self, from: usize, to: usize) -> Result<(), DocError> {
+        let len = self.spreads.len();
+        if from == 0 || to == 0 || from >= len || to >= len {
+            return Err(DocError::InvalidSpreadMove { from, to });
+        }
+        let spread = self.spreads.remove(from);
+        self.spreads.insert(to, spread);
+        self.renumber_spreads();
+        Ok(())
+    }
+
     /// Recomputes `left_page_number` and `right_page_number` for all spreads from `page_count`.
     pub fn renumber_spreads(&mut self) {
         let n = self.page_count;
@@ -1378,6 +1393,27 @@ mod tests {
         proj.remove_four_pages().expect("remove 4");
         assert_eq!(proj.page_count, 12);
         assert_eq!(proj.spreads[0].left_page_number, 12);
+    }
+
+    #[test]
+    fn moving_a_spread_keeps_the_cover_and_renumbers() {
+        let mut proj = ZineProject::new("Move", ZineGeometry::default(), 12).expect("project");
+        for (i, spread) in proj.spreads.iter_mut().enumerate() {
+            spread.template_id = Some(format!("s{i}"));
+        }
+        proj.move_spread(1, 4).expect("move");
+        let order: Vec<_> = proj
+            .spreads
+            .iter()
+            .map(|s| s.template_id.clone().unwrap_or_default())
+            .collect();
+        assert_eq!(order, ["s0", "s2", "s3", "s4", "s1", "s5"]);
+        assert_eq!(proj.spreads[4].left_page_number, 8);
+        assert_eq!(proj.spreads[4].right_page_number, 9);
+        assert_eq!(proj.spreads[1].left_page_number, 2);
+        assert!(proj.move_spread(0, 2).is_err());
+        assert!(proj.move_spread(2, 0).is_err());
+        assert!(proj.move_spread(2, 6).is_err());
     }
 
     #[test]

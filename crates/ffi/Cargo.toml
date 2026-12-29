@@ -1,0 +1,25 @@
+[package]
+name = "lumazine-ffi"
+description = "Panic-safe C ABI between the LumaZine shell model (lumazine-shell) and the native KDE Frameworks 6 / Qt 6 shell (lumazine-kde)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+# The only LumaZine crate that may use `unsafe`: raw pointers across the C ABI.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+dbg_macro = "warn"
+not_unsafe_ptr_arg_deref = "allow"
+
+[dependencies]
+lumazine-shell = { workspace = true }
+lumazine-i18n = { workspace = true }
+lumaprint-i18n = { workspace = true }
+lumaprint-wayland-probe = { workspace = true }
+serde_json = { workspace = true }
