@@ -11,6 +11,7 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QFrame>
+#include <QIcon>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -21,6 +22,7 @@
 #include <QSlider>
 #include <QStackedWidget>
 #include <QStandardItemModel>
+#include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -315,58 +317,68 @@ void FormatControls::setFormat(const QJsonObject& vm) {
 
 // ------------------------------------------------------------------------------- ActionStrip
 
-ActionStrip::ActionStrip(Bridge* bridge, const QList<QAction*>& imageActions, QWidget* parent)
-    : QWidget(parent), m_bridge(bridge), m_stack(new QStackedWidget(this)) {
-    auto* outer = new QHBoxLayout(this);
-    outer->setContentsMargins(6, 3, 6, 3);
-    outer->addWidget(m_stack);
-
-    // 0: empty
-    m_stack->addWidget(new QWidget(m_stack));
-
-    // 1: image actions
-    auto* image = new QWidget(m_stack);
-    auto* imageRow = new QHBoxLayout(image);
-    imageRow->setContentsMargins(0, 0, 0, 0);
-    imageRow->setSpacing(2);
-    for (QAction* a : imageActions) {
-        if (!a) {
-            auto* sep = new QFrame(image);
-            sep->setFrameShape(QFrame::VLine);
-            sep->setFrameShadow(QFrame::Sunken);
-            imageRow->addWidget(sep);
-            continue;
-        }
-        auto* b = new QToolButton(image);
-        b->setDefaultAction(a);
-        b->setAutoRaise(true);
-        if (a->menu()) {
-            b->setPopupMode(QToolButton::InstantPopup);
-        }
-        imageRow->addWidget(b);
-    }
-    auto* zoomLabel = new QLabel(T("Zoom:"), image);
-    m_zoom = new QSlider(Qt::Horizontal, image);
+PhotoZoom::PhotoZoom(Bridge* bridge, QWidget* parent)
+    : QWidget(parent), m_bridge(bridge), m_label(new QLabel(T("Zoom:"), this)), m_icon(new QLabel(this)),
+      m_zoom(new QSlider(Qt::Horizontal, this)) {
+    const int iconSize = style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, this);
+    m_icon->setPixmap(QIcon::fromTheme(QStringLiteral("zoom-in")).pixmap(iconSize, iconSize));
+    m_icon->setToolTip(T("Zoom"));
+    auto* row = new QBoxLayout(QBoxLayout::LeftToRight, this);
+    row->setContentsMargins(6, 0, 6, 0);
+    row->addWidget(m_label);
+    row->addWidget(m_icon);
+    row->addWidget(m_zoom);
+    // Spare room of the bar goes after the slider: label and slider stay together at the start.
+    row->addStretch(1);
     m_zoom->setRange(100, 800);
-    m_zoom->setMaximumWidth(180);
     m_zoom->setToolTip(T("Image section: zoom into the photo (Shift + wheel on the frame)"));
-    imageRow->addSpacing(12);
-    imageRow->addWidget(zoomLabel);
-    imageRow->addWidget(m_zoom);
-    imageRow->addStretch(1);
+    setOrientation(Qt::Horizontal);
     lumaprint::groupSliderUndo(
         m_zoom, [this] { m_bridge->op("gesture.begin"); }, [this] { m_bridge->op("gesture.end"); });
     connect(m_zoom, &QSlider::valueChanged, this, [this](int v) {
-        const QJsonObject photo = obj(m_bar, "photo");
         m_bridge->op("image", QJsonObject{{K("action"), K("section")},
                                           {K("zoom"), v / 100.0},
-                                          {K("pan_x"), num(photo, "pan_x")},
-                                          {K("pan_y"), num(photo, "pan_y")}});
+                                          {K("pan_x"), num(m_photo, "pan_x")},
+                                          {K("pan_y"), num(m_photo, "pan_y")}});
     });
-    m_stack->addWidget(image);
+}
 
-    // 2: text format
+void PhotoZoom::setOrientation(Qt::Orientation orientation) {
+    const bool horizontal = orientation == Qt::Horizontal;
+    auto* box = static_cast<QBoxLayout*>(layout());
+    box->setDirection(horizontal ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    box->setContentsMargins(horizontal ? 6 : 0, horizontal ? 0 : 6, horizontal ? 6 : 0, horizontal ? 0 : 6);
+    // Centred across the bar: vertically in a lying bar, horizontally in a standing one.
+    const Qt::Alignment across = horizontal ? Qt::AlignVCenter : Qt::AlignHCenter;
+    box->setAlignment(m_label, across);
+    box->setAlignment(m_icon, across);
+    box->setAlignment(m_zoom, across);
+    m_label->setVisible(horizontal);
+    m_icon->setVisible(!horizontal);
+    m_zoom->setOrientation(orientation);
+    m_zoom->setMinimumSize(horizontal ? QSize(140, 0) : QSize(0, 120));
+    m_zoom->setMaximumSize(horizontal ? QSize(180, QWIDGETSIZE_MAX) : QSize(QWIDGETSIZE_MAX, 180));
+}
+
+void PhotoZoom::refresh(const QJsonObject& state) {
+    const bool spread = str(state, "mode") != QStringLiteral("Sheets");
+    m_photo = spread ? obj(state, "photo") : QJsonObject();
+    setEnabled(!m_photo.isEmpty());
+    if (!m_photo.isEmpty()) {
+        const QSignalBlocker b(m_zoom);
+        m_zoom->setValue(qRound(num(m_photo, "zoom", 1.0) * 100.0));
+    }
+}
+
+ActionStrip::ActionStrip(Bridge* bridge, QWidget* parent)
+    : QWidget(parent), m_bridge(bridge), m_stack(new QStackedWidget(this)) {
+    auto* outer = new QHBoxLayout(this);
+    outer->setContentsMargins(4, 0, 4, 0);
+    outer->addWidget(m_stack);
+
+    // 0: text format (disabled while no text frame is edited)
     auto* text = new QWidget(m_stack);
+    m_text = text;
     auto* textRow = new QHBoxLayout(text);
     textRow->setContentsMargins(0, 0, 0, 0);
     textRow->setSpacing(10);
@@ -386,7 +398,7 @@ ActionStrip::ActionStrip(Bridge* bridge, const QList<QAction*>& imageActions, QW
     textRow->addStretch(1);
     m_stack->addWidget(text);
 
-    // 3: the sides of the print sheets
+    // 1: the sides of the print sheets
     m_sheets = new QWidget(m_stack);
     auto* sheetRow = new QHBoxLayout(m_sheets);
     sheetRow->setContentsMargins(0, 0, 0, 0);
@@ -415,11 +427,6 @@ void ActionStrip::runFormat(const QJsonObject& args) {
 }
 
 void ActionStrip::refresh(const QJsonObject& state) {
-    // Always the same height (the tallest of its pages), so the canvas does not jump.
-    const int h = m_stack->sizeHint().height() + layout()->contentsMargins().top() + layout()->contentsMargins().bottom();
-    if (height() != h) {
-        setFixedHeight(h);
-    }
     const bool spread = str(state, "mode") != QStringLiteral("Sheets");
     if (spread && state.value(QStringLiteral("editing_text")).isDouble()) {
         m_bar = m_bridge->queryObject("text_bar");
@@ -453,7 +460,8 @@ void ActionStrip::refresh(const QJsonObject& state) {
         if (m_popup->isVisible()) {
             m_full->setFormat(obj(m_bar, "format"));
         }
-        m_stack->setCurrentIndex(2);
+        m_text->setEnabled(true);
+        m_stack->setCurrentIndex(0);
         return;
     }
     m_popup->hide();
@@ -484,18 +492,11 @@ void ActionStrip::refresh(const QJsonObject& state) {
             }
             row->addStretch(1);
         }
-        m_stack->setCurrentIndex(3);
-        return;
-    }
-    m_sheetKey.clear();
-    const QJsonObject photo = obj(state, "photo");
-    if (spread && !photo.isEmpty()) {
-        m_bar = QJsonObject{{K("photo"), photo}};
-        const QSignalBlocker b(m_zoom);
-        m_zoom->setValue(qRound(num(photo, "zoom", 1.0) * 100.0));
         m_stack->setCurrentIndex(1);
         return;
     }
+    m_sheetKey.clear();
+    m_text->setEnabled(false);
     m_stack->setCurrentIndex(0);
 }
 

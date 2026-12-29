@@ -7,6 +7,7 @@
 #include "TextFormat.h"
 #include "common/ImageIcons.h"
 #include "common/Widgets.h"
+#include "common/WorkArea.h"
 
 #include <KAboutApplicationDialog>
 #include <KAboutData>
@@ -52,6 +53,8 @@
 #include <QVBoxLayout>
 #include <QWidgetAction>
 #include <QWindow>
+#include <QToolBar>
+#include <QToolButton>
 
 #include <algorithm>
 #include <cmath>
@@ -137,11 +140,9 @@ MainWindow::MainWindow(bool persistSettings, const QStringList& initialPaths, QW
     m_probe = m_bridge->queryObject("wayland_probe");
     m_state = m_bridge->queryObject("state");
 
-    m_central = new QWidget(this);
-    auto* centralLayout = new QVBoxLayout(m_central);
-    centralLayout->setContentsMargins(0, 0, 0, 0);
-    centralLayout->setSpacing(0);
-    setCentralWidget(m_central);
+    // The canvas sits in the work area, whose bars dock at its edges (inside the docks).
+    m_workArea = new lumaprint::WorkArea(this);
+    setCentralWidget(m_workArea);
     m_noticeTimer.setSingleShot(true);
     connect(&m_noticeTimer, &QTimer::timeout, this, [this] {
         m_noticeText.clear();
@@ -160,19 +161,7 @@ MainWindow::MainWindow(bool persistSettings, const QStringList& initialPaths, QW
 
     setupDocks();
     setupActions();
-    // The strip above the canvas shows the actions of the Image menu as buttons.
-    QList<QAction*> stripActions{m_fit, m_fill, m_alignMenu, nullptr};
-    for (const char* name : {"image_rotate_left", "image_rotate_right", "image_flip_h", "image_flip_v"}) {
-        stripActions.append(actionCollection()->action(QString::fromLatin1(name)));
-    }
-    stripActions.append(nullptr);
-    stripActions.append(actionCollection()->action(QStringLiteral("image_remove")));
-    m_strip = new ActionStrip(m_bridge, stripActions, m_central);
-    centralLayout->addWidget(m_strip);
-    auto* line = new QFrame(m_central);
-    line->setFrameShape(QFrame::HLine);
-    line->setFrameShadow(QFrame::Sunken);
-    centralLayout->addWidget(line);
+    setupWorkAreaBars();
     createCanvas();
 
     setupGUI(QSize(1440, 900), Default, QStringLiteral("lumazine-kdeui.rc"));
@@ -468,8 +457,7 @@ void MainWindow::setupActions() {
         a->setCheckable(true);
         fitGroup->addAction(a);
     }
-    m_alignMenu = new KActionMenu(QIcon::fromTheme(QStringLiteral("align-horizontal-center")), T("Position in the frame"),
-                                  this);
+    m_alignMenu = new KActionMenu(lumaprint::alignPositionIcon(4), T("Position in the frame"), this);
     m_alignMenu->setPopupMode(QToolButton::InstantPopup);
     m_alignMenu->setToolTip(T("Where a fitted image sits when it does not fill the frame (e.g. at the top edge)."));
     ac->addAction(QStringLiteral("image_align"), m_alignMenu);
@@ -481,7 +469,7 @@ void MainWindow::setupActions() {
     auto* alignGroup = new QActionGroup(this);
     for (int row = 0; row < 3; ++row) {
         for (int col = 0; col < 3; ++col) {
-            QAction* a = m_alignMenu->menu()->addAction(labels[row * 3 + col]);
+            QAction* a = m_alignMenu->menu()->addAction(lumaprint::alignPositionIcon(row * 3 + col), labels[row * 3 + col]);
             a->setCheckable(true);
             const QJsonObject align{{K("horizontal"), K(axis[col])}, {K("vertical"), K(axis[row])}};
             a->setData(align.toVariantMap());
@@ -495,8 +483,10 @@ void MainWindow::setupActions() {
     }
     imageAct("image_rotate_left", T("Rotate 90° left"), "object-rotate-left", [image] { image("rotate_left"); });
     imageAct("image_rotate_right", T("Rotate 90° right"), "object-rotate-right", [image] { image("rotate_right"); });
-    imageAct("image_flip_h", T("Flip horizontally"), "object-flip-horizontal", [image] { image("flip_h"); });
-    imageAct("image_flip_v", T("Flip vertically"), "object-flip-vertical", [image] { image("flip_v"); });
+    imageAct("image_flip_h", T("Flip horizontally"), nullptr, [image] { image("flip_h"); })
+        ->setIcon(lumaprint::imageActionIcon(lumaprint::ImageIconKind::FlipHorizontal));
+    imageAct("image_flip_v", T("Flip vertically"), nullptr, [image] { image("flip_v"); })
+        ->setIcon(lumaprint::imageActionIcon(lumaprint::ImageIconKind::FlipVertical));
     QAction* remove = imageAct("image_remove", T("Remove image from this slot"), nullptr, [image] { image("remove"); });
     remove->setIcon(lumaprint::imageActionIcon(lumaprint::ImageIconKind::RemoveFromSlot));
     remove->setToolTip(T("Remove image from this slot (stays in the pool)"));
@@ -555,14 +545,12 @@ void MainWindow::createCanvas() {
     if (str(m_state, "display_space") != key) {
         m_bridge->op("display_space", QJsonObject{{K("space"), key}});
     }
-    auto* layout = static_cast<QVBoxLayout*>(m_central->layout());
     if (m_container) {
-        layout->removeWidget(m_container);
         m_container->deleteLater();
         m_container = nullptr;
     }
     m_canvas = new CanvasWindow(m_bridge, spaceForKey(key));
-    m_container = QWidget::createWindowContainer(m_canvas, m_central);
+    m_container = QWidget::createWindowContainer(m_canvas, m_workArea->canvasHost());
     m_container->setFocusPolicy(Qt::StrongFocus);
     m_container->setAcceptDrops(true);
     m_container->setMinimumSize(320, 240);
@@ -572,7 +560,7 @@ void MainWindow::createCanvas() {
         m_noticeTimer.stop();
         m_noticeText.clear();
     });
-    layout->addWidget(m_container, 1);
+    m_workArea->setCanvas(m_container);
 
     connect(m_canvas, &CanvasWindow::zoomChanged, this, &MainWindow::refreshZoom);
     connect(m_canvas, &CanvasWindow::contextMenuRequested, this, &MainWindow::showCanvasContextMenu);
@@ -614,6 +602,44 @@ void MainWindow::updateScreenScale() {
         ppm = screen->geometry().width() / screen->physicalSize().width();
     }
     m_canvas->setPixelsPerMm(ppm);
+}
+
+void MainWindow::setupWorkAreaBars() {
+    // Image bar: the actions of the Image menu and the zoom of the photo, at any edge (at first
+    // standing at the left edge, so the text bar has the top to itself).
+    QToolBar* image = m_workArea->addBar(QStringLiteral("imageBar"), T("Image toolbar"), Qt::AllToolBarAreas,
+                                         Qt::LeftToolBarArea);
+    image->addAction(m_fit);
+    image->addAction(m_fill);
+    image->addAction(m_alignMenu);
+    if (auto* button = qobject_cast<QToolButton*>(image->widgetForAction(m_alignMenu))) {
+        button->setPopupMode(QToolButton::InstantPopup);
+    }
+    image->addSeparator();
+    for (const char* name : {"image_rotate_left", "image_rotate_right", "image_flip_h", "image_flip_v"}) {
+        image->addAction(actionCollection()->action(QString::fromLatin1(name)));
+    }
+    image->addSeparator();
+    image->addAction(actionCollection()->action(QStringLiteral("image_remove")));
+    image->addSeparator();
+    m_photoZoom = new PhotoZoom(m_bridge, image);
+    image->addWidget(m_photoZoom);
+    connect(image, &QToolBar::orientationChanged, m_photoZoom, &PhotoZoom::setOrientation);
+
+    // Text bar: the format of the edited text, in the print sheet view the sheet sides. Its
+    // fields only fit lying down: top or bottom.
+    QToolBar* text = m_workArea->addBar(QStringLiteral("textBar"), T("Text and sheet sides"),
+                                        Qt::TopToolBarArea | Qt::BottomToolBarArea);
+    m_strip = new ActionStrip(m_bridge, text);
+    text->addWidget(m_strip);
+
+    if (auto* panels = qobject_cast<KActionMenu*>(actionCollection()->action(QStringLiteral("view_panels")))) {
+        panels->addSeparator();
+        panels->addAction(image->toggleViewAction());
+        panels->addAction(text->toggleViewAction());
+    }
+    m_workArea->restoreLayout();
+    m_photoZoom->setOrientation(image->orientation());
 }
 
 void MainWindow::applyContainerTitles() {
@@ -700,6 +726,7 @@ void MainWindow::refresh() {
             a->setChecked(hasPhoto && d.value(QStringLiteral("horizontal")).toString() == str(align, "horizontal") &&
                           d.value(QStringLiteral("vertical")).toString() == str(align, "vertical"));
         }
+        lumaprint::showAlignPosition(m_alignMenu, m_alignActions);
         m_allImages->setEnabled(flag(m_state, "any_placed"));
 
         const QString spaceName = str(m_state, "display_space_name");
@@ -707,6 +734,7 @@ void MainWindow::refresh() {
         m_displayStatus->setText(Tf("Monitor: {space}", {{"space", spaceName}}));
         refreshRecent();
         m_strip->refresh(m_state);
+        m_photoZoom->refresh(m_state);
         if (m_canvas) {
             updateScreenScale();
             m_canvas->refreshFromModel();
@@ -1041,6 +1069,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         event->ignore();
         return;
     }
+    m_workArea->saveLayout();
     KXmlGuiWindow::closeEvent(event);
 }
 
@@ -1101,15 +1130,24 @@ void MainWindow::saveSnapshot(const QString& dir) {
             }
         }
     }
+    const QString windowPath = dir + QStringLiteral("/window.png");
     if (m_canvas && !area.isEmpty()) {
-        const QString canvasPath = dir + QStringLiteral("/canvas.png");
-        m_canvas->requestSnapshot(canvasPath);
-        QImage canvas(canvasPath);
-        canvas.setDevicePixelRatio(1.0);
-        QPainter p(&window);
-        p.drawImage(area, canvas);
+        // The canvas saves its next frame as shown; the window picture follows with it.
+        connect(
+            m_canvas, &lumaprint::CanvasBase::snapshotSaved, this,
+            [window, area, windowPath](const QString& canvasPath) mutable {
+                QImage canvas(canvasPath);
+                canvas.setDevicePixelRatio(1.0);
+                QPainter p(&window);
+                p.drawImage(area, canvas);
+                p.end();
+                window.save(windowPath);
+            },
+            Qt::SingleShotConnection);
+        m_canvas->requestSnapshot(dir + QStringLiteral("/canvas.png"));
+    } else {
+        window.save(windowPath);
     }
-    window.save(dir + QStringLiteral("/window.png"));
     if (m_duplex && m_duplex->isVisible()) {
         m_duplex->grab().save(dir + QStringLiteral("/dialog.png"));
     }

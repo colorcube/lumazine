@@ -75,12 +75,13 @@ int main(int argc, char** argv) {
     if (!snapshotDir.isEmpty()) {
         QTimer::singleShot(4000, window, [window, snapshotDir] {
             window->saveSnapshot(snapshotDir);
-            // Quits once the canvas saved its next frame (at most 20 s), without the discard question.
+            // Quits once the window picture with the canvas is saved (at most 20 s), without the
+            // discard question.
             auto* poll = new QTimer(qApp);
             auto started = std::make_shared<QElapsedTimer>();
             started->start();
             QObject::connect(poll, &QTimer::timeout, qApp, [snapshotDir, started] {
-                if (QFileInfo::exists(snapshotDir + QStringLiteral("/canvas.png")) || started->elapsed() > 20000) {
+                if (QFileInfo::exists(snapshotDir + QStringLiteral("/window.png")) || started->elapsed() > 20000) {
                     QTimer::singleShot(300, qApp, [] { QCoreApplication::exit(0); });
                 }
             });

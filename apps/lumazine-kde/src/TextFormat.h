@@ -83,13 +83,29 @@ private:
     QJsonObject m_format;
 };
 
-/// The strip above the canvas, always the same height: the format bar while a text frame is
-/// edited, the image actions while an image frame with a photo is selected, otherwise empty.
+/// The zoom of the photo in the selected frame (a slider), for the image bar of the work area;
+/// lies down or stands up with the bar.
+class PhotoZoom : public QWidget {
+    Q_OBJECT
+public:
+    explicit PhotoZoom(Bridge* bridge, QWidget* parent = nullptr);
+    void refresh(const QJsonObject& state);
+    void setOrientation(Qt::Orientation orientation);
+
+private:
+    Bridge* m_bridge;
+    QLabel* m_label; // "Zoom:" when the bar lies
+    QLabel* m_icon;  // a magnifier above the slider when the bar stands
+    QSlider* m_zoom;
+    QJsonObject m_photo;
+};
+
+/// The second bar of the work area: the format of the edited text, or in the print sheet view
+/// the sides of the sheets.
 class ActionStrip : public QWidget {
     Q_OBJECT
 public:
-    /// `imageActions`: the actions of the Image menu shown as buttons (nullptr: separator).
-    ActionStrip(Bridge* bridge, const QList<QAction*>& imageActions, QWidget* parent = nullptr);
+    explicit ActionStrip(Bridge* bridge, QWidget* parent = nullptr);
     void refresh(const QJsonObject& state);
 
 private:
@@ -97,8 +113,8 @@ private:
 
     Bridge* m_bridge;
     QStackedWidget* m_stack;
+    QWidget* m_text;
     QToolButton* m_style;
-    QSlider* m_zoom;
     FormatControls* m_controls;
     QToolButton* m_more;
     FormatControls* m_full;

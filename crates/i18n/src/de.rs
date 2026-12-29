@@ -21,6 +21,7 @@ pub(crate) static DE: &[(&str, &str)] = &[
     ),
     ("Layout grid (12×12)", "Layout-Raster (12×12)"),
     ("Layout grid", "Layout-Raster"),
+    ("Text and sheet sides", "Text und Bogenseiten"),
     ("Default image fit", "Bild-Standard"),
     (
         "Fit image (entire image visible)",

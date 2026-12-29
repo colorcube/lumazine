@@ -12,6 +12,10 @@
 
 #include <functional>
 
+namespace lumaprint {
+class WorkArea;
+}
+
 class KActionMenu;
 class KSelectAction;
 class KToggleAction;
@@ -24,6 +28,7 @@ class QTabWidget;
 namespace lumazine {
 
 class ActionStrip;
+class PhotoZoom;
 class CanvasWindow;
 class DuplexCalibrationDialog;
 class FormatPanel;
@@ -59,6 +64,7 @@ private:
     void onSurfaceColorSpace(const QColorSpace& applied);
     void updateScreenScale();
     void applyContainerTitles();
+    void setupWorkAreaBars();
     void refresh();
     void refreshZoom();
     void refreshRecent();
@@ -93,8 +99,9 @@ private:
     bool m_refreshing = false;
     bool m_refreshAgain = false;
 
-    QWidget* m_central = nullptr;
+    lumaprint::WorkArea* m_workArea = nullptr;
     ActionStrip* m_strip = nullptr;
+    PhotoZoom* m_photoZoom = nullptr;
     CanvasWindow* m_canvas = nullptr;
     QWidget* m_container = nullptr;
     QString m_surfaceKey;
