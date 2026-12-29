@@ -1,0 +1,9 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <qresource prefix="/kxmlgui5/lumazine-kde">
+        <file>lumazine-kdeui.rc</file>
+    </qresource>
+    <qresource prefix="/icons">
+        <file>lumazine.svg</file>
+    </qresource>
+</RCC>

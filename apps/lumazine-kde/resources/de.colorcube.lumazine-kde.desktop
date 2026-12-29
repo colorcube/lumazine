@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=LumaZine (KDE)
+GenericName=Photo Zine & Booklet Studio
+GenericName[de]=Foto-Zine- & Heft-Studio
+Comment=Lay out, impose and print fine-art photo zines and saddle-stitched booklets
+Comment[de]=Fine-Art-Fotozines und Rückendrahtheftungen gestalten, ausschießen und drucken
+Exec=lumazine-kde %f
+TryExec=lumazine-kde
+Icon=de.colorcube.lumazine
+Terminal=false
+Categories=Qt;KDE;Graphics;Photography;Publishing;
+MimeType=application/x-lumazine;
+Keywords=zine;booklet;photo book;imposition;saddle stitch;print;CUPS;
+Keywords[de]=Zine;Heft;Fotoheft;Fotobuch;Ausschießen;Rückendrahtheftung;Drucken;CUPS;
+StartupNotify=true
+StartupWMClass=lumazine-kde
