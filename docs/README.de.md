@@ -29,6 +29,19 @@ LumaZine und [LumaPrint](https://github.com/colorcube/lumaprint) sind zwei Apps 
 
 LumaZine baut auf LumaPrint auf: Es nutzt LumaPrints Farbmanagement (LittleCMS 2, Softproof), das Laden der Bilder, den CUPS-Druck, den Textsatz und die gemeinsamen Teile der Oberfläche (Themes, Docks, Bilder-Pool, Formatleiste, Menüs). Beide Apps sehen gleich aus und bedienen sich gleich; eine Verbesserung an einem gemeinsamen Teil kommt beiden zugute. Die gemeinsamen Crates kommen direkt aus dem LumaPrint-Repository (siehe [Entwicklung](#entwicklung)).
 
+## Die Luma-Familie
+
+LumaZine gehört zu einer kleinen Familie farbverwalteter Foto-Werkzeuge für Linux und KDE Plasma:
+
+| | |
+| :--- | :--- |
+| [**LumaPrint**](https://github.com/colorcube/lumaprint) | Fine-Art-Drucklayout mit Softproof und 16-Bit-ICC-Farbmanagement über CUPS |
+| **LumaZine** (diese App) | Fotozines und rückendrahtgeheftete Hefte, aufgebaut auf LumaPrint |
+| [**LumaView**](https://github.com/colorcube/lumaview) | Farbverwalteter Bildbetrachter für KDE Plasma unter Wayland: zeigt Fotos mit ihrem ICC-Profil, auch AVIF und JPEG XL |
+| [**KelvinCal**](https://github.com/colorcube/kelvincal) | Monitorkalibrierung für KDE Plasma unter Wayland. Stellt den Monitor per DDC/CI ein, misst ein ICC-Profil mit ArgyllCMS und aktiviert es in KWin |
+
+KelvinCal gibt dem Monitor das richtige Profil, und LumaView zeigt die Fotos damit. LumaPrint und LumaZine drucken sie.
+
 ## Funktionen
 
 - **Zine-Geometrie in drei Ebenen:** Druckbogen (z. B. A4 quer), Endformat der Seite (z. B. 140 × 140 mm) und Anschnitt, mit Prüfung, ob Schnitt- und Falzmarken passen, und einer Bund-Regel für die Mitteldoppelseite.
