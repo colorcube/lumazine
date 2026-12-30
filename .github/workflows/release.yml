@@ -49,7 +49,10 @@ jobs:
           sudo dpkg -i /tmp/nfpm.deb
 
       - name: Build .deb, .rpm, and portable archive
+        env:
+          LUMAZINE_MAINTAINER: ${{ vars.LUMAZINE_MAINTAINER }}
         run: |
+          if [ -n "${LUMAZINE_MAINTAINER}" ]; then sed -i "s|^maintainer: .*|maintainer: \"${LUMAZINE_MAINTAINER}\"|" nfpm.yaml; fi
           chmod +x packaging/postinstall.sh
           mkdir -p dist
           nfpm package --config nfpm.yaml --packager deb --target "dist/lumazine_${VERSION}_amd64.deb"
@@ -109,7 +112,10 @@ jobs:
           tar -xzf /tmp/nfpm.tar.gz -C /usr/local/bin nfpm
 
       - name: Build .rpm
+        env:
+          LUMAZINE_MAINTAINER: ${{ vars.LUMAZINE_MAINTAINER }}
         run: |
+          if [ -n "${LUMAZINE_MAINTAINER}" ]; then sed -i "s|^maintainer: .*|maintainer: \"${LUMAZINE_MAINTAINER}\"|" packaging/nfpm-kde.yaml; fi
           chmod +x packaging/postinstall.sh
           mkdir -p dist
           nfpm package --config packaging/nfpm-kde.yaml --packager rpm --target "dist/lumazine-kde-${VERSION}-1.fc45.x86_64.rpm"

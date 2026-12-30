@@ -14,7 +14,7 @@ platform: "linux"
 version: "${VERSION}"
 section: "graphics"
 priority: "optional"
-maintainer: "colorcube"
+maintainer: "colorcube" # the release workflow sets LUMAZINE_MAINTAINER ("Name <address>") here
 description: |
   LumaZine for KDE Plasma — the studio for fine-art photo zines and saddle-stitched
   booklets as a native Qt 6 / KDE Frameworks 6 application. Same core, projects and

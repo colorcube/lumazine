@@ -12,7 +12,7 @@ platform: "linux"
 version: "${VERSION}"
 section: "graphics"
 priority: "optional"
-maintainer: "colorcube"
+maintainer: "colorcube" # the release workflow sets LUMAZINE_MAINTAINER ("Name <address>") here
 description: |
   LumaZine — experimental studio for fine-art photo zines and saddle-stitched
   booklets for Linux (CUPS), a sibling of LumaPrint.
