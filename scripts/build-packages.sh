@@ -14,13 +14,13 @@
 # Libraries the egui app only opens at run time (OpenGL, Wayland, xkbcommon) are added by hand.
 # Packages are made with nfpm, which is downloaded if missing.
 #
-#   LUMAZINE_MAINTAINER   "Name <address>" for the package metadata (default: colorcube)
+#   MAINTAINER            "Name <address>" for the package metadata (default: colorcube)
 #   BUILD_DIR, DIST_DIR   where to build and where the packages go
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-${PROJECT_DIR}/target/pkg}"
 DIST_DIR="${DIST_DIR:-${PROJECT_DIR}/dist}"
-MAINTAINER="${LUMAZINE_MAINTAINER:-colorcube}"
+MAINTAINER="${MAINTAINER:-colorcube}"
 NFPM_VERSION=2.48.0
 declare -A NFPM_SHA256=(
     [x86_64]=6d7f9a28b2f397934403950fcbba83f598b08d02edbe79a0815b3b4897341750

@@ -2,7 +2,7 @@
 # Builds the release packages in containers (podman or docker), like the release workflow does:
 # lumazine (egui) on Ubuntu 24.04, lumazine-kde on Debian 13. Packages land in dist/.
 # Usage: scripts/build-packages-container.sh [egui] [kde] [VAR=value ...]
-#   e.g. scripts/build-packages-container.sh kde LUMAZINE_MAINTAINER="Name <address>"
+#   e.g. scripts/build-packages-container.sh kde MAINTAINER="Name <address>"
 # With bin/use-local-lumaprint active, the local LumaPrint checkout is mounted and used.
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

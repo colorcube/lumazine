@@ -6,7 +6,7 @@
 # One .deb and one .rpm fit all Debian/Ubuntu and all Fedora/openSUSE versions from there on:
 # scripts/build-packages.sh works the dependencies out from the binaries.
 #
-# Optional repository variable LUMAZINE_MAINTAINER: "Name <address>" for the package metadata.
+# Optional repository variable MAINTAINER: "Name <address>" for the package metadata.
 name: Release & Packages
 
 on:
@@ -47,7 +47,7 @@ jobs:
       # The LumaPrint crates come from GitHub (Cargo.toml); see ci.yml for why not --locked.
       - name: Build packages
         env:
-          LUMAZINE_MAINTAINER: ${{ vars.LUMAZINE_MAINTAINER }}
+          MAINTAINER: ${{ vars.MAINTAINER }}
         run: scripts/build-packages.sh ${{ matrix.flavour }}
       - uses: actions/upload-artifact@v7
         with:
