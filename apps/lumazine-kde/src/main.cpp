@@ -44,7 +44,7 @@ int main(int argc, char** argv) {
     KAboutData::setApplicationData(about);
     lumaprint::takeOverRenamedColorScheme();
     QApplication::setWindowIcon(
-        QIcon::fromTheme(QStringLiteral("de.colorcube.lumazine"), QIcon(QStringLiteral(":/icons/lumazine.svg"))));
+        QIcon::fromTheme(QStringLiteral("de.colorcube.lumazine-kde"), QIcon(QStringLiteral(":/icons/lumazine.svg"))));
 
     QCommandLineParser parser;
     about.setupCommandLine(&parser);

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Packages for x86_64 and aarch64, built on the oldest supported system and tested by installing them on Ubuntu 24.04 and 26.04, Debian 13, Fedora 44 and 45 and openSUSE Tumbleweed: `lumazine` (egui) built on Ubuntu 24.04, `lumazine-kde` now also as `.deb` and as one `.rpm` for Fedora and openSUSE, built on Debian 13 (Qt 6.8, KDE Frameworks 6.13); the `.fc45` package needed Qt 6.12. Dependencies come from the binaries (`scripts/build-packages.sh`); the `.rpm` asks for the Qt and glibc versions the program needs. `lumazine-kde` installs its icon and file type under names of its own, so both packages can be installed side by side.
+
 ## 0.1.0 – 2026-12-30
 
 First public, experimental version.

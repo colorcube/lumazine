@@ -1,163 +1,110 @@
-# Builds release binaries, .deb, .rpm, and a portable .tar.gz archive on v* tags (or manual dispatch),
-# plus the lumazine-kde .rpm for Fedora (built in a Fedora container, where the KF6 packages are).
+# Builds the packages for x86_64 and aarch64, installs them on every supported distribution and,
+# for a version tag, publishes them as a GitHub (pre-)release. Run manually to get the packages as
+# build artifacts without a release.
+#   lumazine (egui)  .deb, .rpm, .tar.gz, built on Ubuntu 24.04 (the oldest supported glibc)
+#   lumazine-kde     .deb, .rpm, built on Debian 13 (the oldest system with KDE Frameworks 6)
+# One .deb and one .rpm fit all Debian/Ubuntu and all Fedora/openSUSE versions from there on:
+# scripts/build-packages.sh works the dependencies out from the binaries.
+#
+# Optional repository variable LUMAZINE_MAINTAINER: "Name <address>" for the package metadata.
 name: Release & Packages
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*.*.*"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  package:
-    name: Build .deb & .rpm (x86_64)
-    runs-on: ubuntu-24.04
+  build:
+    name: Build ${{ matrix.flavour }} (${{ matrix.arch }})
+    strategy:
+      matrix:
+        flavour: [egui, kde]
+        arch: [x86_64, aarch64]
+        include:
+          - { flavour: egui, image: "ubuntu:24.04" }
+          - { flavour: kde, image: "debian:13" }
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v5
-
-      - name: Install system libraries
+      - name: Install git
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config liblcms2-dev libwayland-dev libxkbcommon-dev libgl1-mesa-dev cups-client
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Determine version
-        id: version
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF#refs/tags/v}"
-          else
-            VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
-          fi
-          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-
+          scripts/install-build-deps.sh ${{ matrix.flavour }}
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.flavour }}-${{ matrix.arch }}
+          workspaces: ". -> ${{ matrix.flavour == 'egui' && 'target/pkg/cargo-target' || 'target/pkg/kde/cargo-target' }}"
       # The LumaPrint crates come from GitHub (Cargo.toml); see ci.yml for why not --locked.
-      - name: Build release binaries
-        run: cargo build --release --workspace
-
-      - name: Run unit tests
-        run: cargo test --release --workspace
-
-      - name: Install nFPM
-        run: |
-          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.41.1/nfpm_2.41.1_amd64.deb -o /tmp/nfpm.deb
-          sudo dpkg -i /tmp/nfpm.deb
-
-      - name: Build .deb, .rpm, and portable archive
+      - name: Build packages
         env:
           LUMAZINE_MAINTAINER: ${{ vars.LUMAZINE_MAINTAINER }}
-        run: |
-          if [ -n "${LUMAZINE_MAINTAINER}" ]; then sed -i "s|^maintainer: .*|maintainer: \"${LUMAZINE_MAINTAINER}\"|" nfpm.yaml; fi
-          chmod +x packaging/postinstall.sh
-          mkdir -p dist
-          nfpm package --config nfpm.yaml --packager deb --target "dist/lumazine_${VERSION}_amd64.deb"
-          nfpm package --config nfpm.yaml --packager rpm --target "dist/lumazine-${VERSION}-1.x86_64.rpm"
-          STAGE="lumazine-${VERSION}-linux-x86_64"
-          mkdir -p "dist/${STAGE}/bin"
-          cp target/release/lumazine target/release/lumazine-cli "dist/${STAGE}/bin/"
-          cp -r share "dist/${STAGE}/share"
-          cp README.md CHANGELOG.md LICENSE "dist/${STAGE}/"
-          tar -C dist -czf "dist/${STAGE}.tar.gz" "${STAGE}"
-          rm -rf "dist/${STAGE}"
-          ls -lh dist/
-
-      - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v6
+        run: scripts/build-packages.sh ${{ matrix.flavour }}
+      - uses: actions/upload-artifact@v7
         with:
-          name: packages-egui
+          name: packages-${{ matrix.flavour }}-${{ matrix.arch }}
           path: |
             dist/*.deb
             dist/*.rpm
             dist/*.tar.gz
 
-  kde-rpm:
-    name: Build lumazine-kde .rpm (Fedora 45)
-    runs-on: ubuntu-24.04
-    container: fedora:45
+  test:
+    name: Install test (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
     steps:
-      - name: Install build dependencies
-        run: |
-          dnf install -y git gcc-c++ cmake ninja-build pkgconf-pkg-config rust cargo \
-            lcms2-devel wayland-devel qt6-qtbase-devel kf6-kxmlgui-devel \
-            kf6-kconfigwidgets-devel kf6-kcolorscheme-devel kf6-kcoreaddons-devel \
-            kf6-ki18n-devel kf6-kwidgetsaddons-devel
-
-      - uses: actions/checkout@v5
-
-      - name: Determine version
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF#refs/tags/v}"
-          else
-            VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
-          fi
-          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
-
-      # CMake takes the Qt parts shared with lumaprint-kde (kde/common) from the LumaPrint
-      # checkout Cargo uses (cargo metadata).
-      - name: Build and stage lumazine-kde
-        run: |
-          cmake -S . -B target/kde-rpm -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
-          cmake --build target/kde-rpm
-          DESTDIR="$PWD/target/kde-stage" cmake --install target/kde-rpm
-
-      - name: Install nFPM
-        run: |
-          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.41.1/nfpm_2.41.1_Linux_x86_64.tar.gz -o /tmp/nfpm.tar.gz
-          tar -xzf /tmp/nfpm.tar.gz -C /usr/local/bin nfpm
-
-      - name: Build .rpm
-        env:
-          LUMAZINE_MAINTAINER: ${{ vars.LUMAZINE_MAINTAINER }}
-        run: |
-          if [ -n "${LUMAZINE_MAINTAINER}" ]; then sed -i "s|^maintainer: .*|maintainer: \"${LUMAZINE_MAINTAINER}\"|" packaging/nfpm-kde.yaml; fi
-          chmod +x packaging/postinstall.sh
-          mkdir -p dist
-          nfpm package --config packaging/nfpm-kde.yaml --packager rpm --target "dist/lumazine-kde-${VERSION}-1.fc45.x86_64.rpm"
-          ls -lh dist/
-
-      - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v6
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
-          name: packages-kde
-          path: dist/*.rpm
+          pattern: packages-*-${{ matrix.arch }}
+          path: dist
+          merge-multiple: true
+      - name: Install and run on each distribution
+        run: ENGINE=docker scripts/test-packages.sh
 
   publish:
-    name: Checksums & GitHub Release
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
     runs-on: ubuntu-24.04
-    needs: [package, kde-rpm]
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/checkout@v7
+      - name: Tag matches the version
+        run: |
+          version="$(sed -n 's/^version = "\([0-9.]*\)"/\1/p' Cargo.toml | head -n1)"
+          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "tag ${GITHUB_REF_NAME} != v${version}"; exit 1; }
+      - uses: actions/download-artifact@v8
         with:
           pattern: packages-*
           path: dist
           merge-multiple: true
-
-      - name: Checksums
-        run: |
-          cd dist
-          sha256sum *.deb *.rpm *.tar.gz > SHA256SUMS
-          ls -lh
-
-      - name: Upload all packages as one artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: lumazine-packages
-          path: dist/*
-
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" dist/*.deb dist/*.rpm dist/*.tar.gz dist/SHA256SUMS --clobber
+          notes="$(awk '/^## /{n++} n==1' CHANGELOG.md | tail -n +2)"
+          cd dist
+          sha256sum *.deb *.rpm *.tar.gz > SHA256SUMS
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --clobber *.deb *.rpm *.tar.gz SHA256SUMS
           else
-            gh release create "${GITHUB_REF_NAME}" dist/*.deb dist/*.rpm dist/*.tar.gz dist/SHA256SUMS --generate-notes --title "${GITHUB_REF_NAME}" --prerelease
+            gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --prerelease \
+              --title "LumaZine ${GITHUB_REF_NAME#v}" --notes "${notes}" *.deb *.rpm *.tar.gz SHA256SUMS
           fi

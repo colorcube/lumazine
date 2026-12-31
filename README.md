@@ -74,15 +74,17 @@ sudo pacman -S base-devel pkgconf lcms2 wayland libxkbcommon mesa libcups
 
 ### 2. Install or start
 
-Install the `.deb` or `.rpm` package from [GitHub Releases](https://github.com/colorcube/lumazine/releases) (includes `lumazine`, `lumazine-cli`, desktop entry, icon and the `.lumazine` file type):
+Install the packages from [GitHub Releases](https://github.com/colorcube/lumazine/releases), for x86_64 and aarch64 (arm64). `lumazine` contains the egui interface and `lumazine-cli`, `lumazine-kde` the KDE Plasma interface; both can be installed side by side.
 
 ```bash
-sudo dnf install ./lumazine-*.x86_64.rpm      # Fedora / openSUSE
-sudo apt install ./lumazine_*_amd64.deb       # Debian / Ubuntu
-
-# KDE Plasma interface on Fedora 45 (.rpm):
-sudo dnf install ./lumazine-kde-*.fc45.x86_64.rpm
+# Debian 13+, Ubuntu 24.04+ (lumazine-kde: Debian 13+, Ubuntu 26.04+)
+sudo apt install ./lumazine_*_amd64.deb ./lumazine-kde_*_amd64.deb
+# Fedora 44+, openSUSE Tumbleweed
+sudo dnf install ./lumazine-0*.x86_64.rpm ./lumazine-kde-*.x86_64.rpm
+sudo zypper install ./lumazine-0*.x86_64.rpm ./lumazine-kde-*.x86_64.rpm
 ```
+
+Without installing: `lumazine-<version>-linux-x86_64.tar.gz` holds the egui interface, `bin/lumazine`.
 
 Or build and start from a source checkout:
 

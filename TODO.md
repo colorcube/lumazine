@@ -24,8 +24,8 @@ LumaZine-Druck ist noch ungetestet. Vor dem ersten Testdruck:
 
 - [x] Icon entwerfen
 - [x] Installation wie in LumaPrint
-- [ ] Vorbereiten auf Publizierung auf Github – lokal fertig (Git-Abhängigkeit auf LumaPrint, `bin/use-local-lumaprint`, LICENSE, CHANGELOG); offen: LumaPrint pushen, Repo `colorcube/lumazine` anlegen, LumaPrint-Abhängigkeit auf einen Tag festlegen
-- [ ] package build und release (gh) wie LumaPrint – Workflows und `nfpm.yaml` fertig; offen: erster Lauf auf GitHub
+- [x] Publizierung auf GitHub: `colorcube/lumazine`, Release 0.1.0 (Pre-release); offen: LumaPrint-Abhängigkeit auf einen Tag festlegen, sobald LumaPrint einen hat
+- [x] Paketbau und Release (gh) wie LumaView: `scripts/build-packages.sh egui|kde`, x86_64 und aarch64, Installationstest auf sechs Distributionen (`scripts/test-packages.sh`)
 - [x] README.md ähnlich LumaPrint. LumaZine als experimantelles "Photo Zine & Booklet Studio" beschreiben
 - [x] Hinweis in README zu LumaPrint <-> LumaZine
 - [x] **KDE-Oberfläche `lumazine-kde`** wie `lumaprint-kde` (Qt 6 / KF6, `apps/lumazine-kde`, `crates/shell`, `crates/ffi`; gemeinsame Qt-Teile aus LumaPrints `kde/common`), rpm-Job im Release-Workflow, `scripts/install-kde-local.sh`.

@@ -146,6 +146,9 @@ install(FILES ${LUMAZINE_COLOR_SCHEMES} DESTINATION "${CMAKE_INSTALL_DATADIR}/lu
 install(TARGETS lumazine-kde RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(FILES apps/lumazine-kde/resources/de.colorcube.lumazine-kde.desktop
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+# Icon and file type under names of its own, so lumazine-kde and lumazine (egui) can be installed
+# side by side from .deb packages (dpkg lets no two packages own the same file).
 install(FILES share/icons/hicolor/scalable/apps/de.colorcube.lumazine.svg
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps")
-install(FILES share/mime/packages/de.colorcube.lumazine.xml DESTINATION "${CMAKE_INSTALL_DATADIR}/mime/packages")
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps" RENAME de.colorcube.lumazine-kde.svg)
+install(FILES share/mime/packages/de.colorcube.lumazine.xml
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/mime/packages" RENAME de.colorcube.lumazine-kde.xml)
